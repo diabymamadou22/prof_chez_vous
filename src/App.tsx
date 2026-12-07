@@ -5,7 +5,6 @@ import { useAppStore } from './store/useAppStore';
 import { ErrorBoundary } from './components/layout/ErrorBoundary';
 import { Navbar } from './components/layout/Navbar';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
-import { WhatsAppFloat } from './components/layout/WhatsAppFloat';
 import { OfflineIndicator } from './components/layout/OfflineIndicator';
 import { ToastContainer } from './components/ui/ToastContainer';
 import { MotionAmbientBackdrop, MotionScrollRibbon } from './components/ui/MotionPrimitives';
@@ -79,7 +78,6 @@ function AppRoutes() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      <WhatsAppFloat />
       <OfflineIndicator />
       <MobileBottomNav />
     </div>

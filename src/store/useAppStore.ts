@@ -506,34 +506,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
   init: () => {
     let roleUnsubs: (() => void)[] = [];
 
-    // Secondary fallback hydration only if Firestore has not emitted yet
-    void apiFetch<{
-      courses: Course[];
-      categories: Category[];
-      schoolLevels: SchoolLevel[];
-      settings: SiteSettings;
-    }>('/api/public-state')
-      .then((pub) => {
-        const st = get();
-        if (st.isDemoMode || st.adminToken || firestoreBootstrapped) return;
-        set((s) => ({
-          courses:
-            !liveCoursesHydrated && Array.isArray(pub.courses) ? pub.courses : s.courses,
-          categories:
-            !liveCategoriesHydrated && Array.isArray(pub.categories)
-              ? pub.categories
-              : s.categories,
-          schoolLevels:
-            !liveLevelsHydrated && Array.isArray(pub.schoolLevels)
-              ? pub.schoolLevels
-              : s.schoolLevels,
-          settings: !firestoreBootstrapped && pub.settings ? { ...s.settings, ...pub.settings } : s.settings,
-        }));
-      })
-      .catch(() => {
-        // Firestore is the primary real-time source
-      });
-
     let pendingCourses: Course[] | null = null;
     let pendingCategories: Category[] | null = null;
     let pendingLevels: SchoolLevel[] | null = null;

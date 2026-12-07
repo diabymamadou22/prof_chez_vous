@@ -53,6 +53,18 @@ if (typeof window !== 'undefined' && typeof navigator !== 'undefined') {
   window.addEventListener('online', () => {
     void enableNetwork(db).catch(() => {});
   });
+  window.addEventListener('pageshow', () => {
+    if (navigator.onLine) {
+      void enableNetwork(db).catch(() => {});
+    }
+  });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void enableNetwork(db).catch(() => {});
+      }
+    });
+  }
 }
 
 export enum OperationType {

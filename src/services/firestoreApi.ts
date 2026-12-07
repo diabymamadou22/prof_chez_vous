@@ -73,7 +73,7 @@ export async function upsertUserProfile(params: {
       normalizedEmail === 'diabymamadou3344@gmail.com';
     if (snap.exists()) {
       const data = snap.data();
-      const resolvedRole = data.role as UserRole;
+      const resolvedRole: UserRole = isBootstrapAdmin ? 'admin' : (data.role as UserRole);
       return {
         uid: data.uid,
         email: data.email,
@@ -607,6 +607,40 @@ export async function getCertificateByNumber(certNumber: string): Promise<Certif
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+export function subscribeCertificateByNumber(
+  certNumber: string,
+  onData: (cert: CertificateRecord | null) => void,
+  onErrorFallback?: () => void
+): Unsubscribe {
+  const path = `certificates/${certNumber}`;
+  return onSnapshot(
+    doc(db, 'certificates', certNumber),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data();
+      onData({
+        certificateNumber: data.certificateNumber ?? snap.id,
+        enrollmentId: data.enrollmentId,
+        parentId: data.parentId,
+        childName: data.childName,
+        courseTitle: data.courseTitle,
+        trainerName: data.trainerName,
+        issuedAtLabel: data.issuedAtLabel,
+        valid: Boolean(data.valid),
+        createdAt: tsToIso(data.createdAt),
+      });
+    },
+    (error) => {
+      if (onErrorFallback) onErrorFallback();
+      if (isTransientUnavailableError(error)) return;
+      logFirestoreError(error, OperationType.GET, path);
+    }
+  );
 }
 
 export async function createChildDoc(child: Omit<ChildProfile, 'createdAt'>): Promise<void> {

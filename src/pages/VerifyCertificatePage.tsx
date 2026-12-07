@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Award, CheckCircle2, Download, Search, ShieldAlert } from 'lucide-react';
-import { getCertificateByNumber } from '../services/firestoreApi';
+import { subscribeCertificateByNumber } from '../services/firestoreApi';
 import { useAppStore } from '../store/useAppStore';
 import type { CertificateRecord } from '../types/domain';
 import { generateCertificatePdf } from '../utils/pdfCertificate';
@@ -29,46 +29,54 @@ export function VerifyCertificatePage() {
     }
     setQueryNum(targetNum);
 
-    let active = true;
-    const load = async () => {
+    const localFound = localCerts.find(
+      (c) => c.certificateNumber.toUpperCase() === targetNum.toUpperCase()
+    );
+    if (localFound) {
+      setCert(localFound);
+      setLoading(false);
+    } else {
       setLoading(true);
-      const localFound = localCerts.find(
-        (c) => c.certificateNumber.toUpperCase() === targetNum.toUpperCase()
-      );
-      if (localFound) {
-        if (active) setCert(localFound);
-      } else {
-        try {
-          const remote = await getCertificateByNumber(targetNum);
-          if (active && remote) {
-            setCert(remote);
-            setLoading(false);
-            return;
-          }
-        } catch {
-          // continue to API fallback
-        }
-        try {
-          const res = await fetch(`/api/public/certificates/${encodeURIComponent(targetNum)}`);
-          if (res.ok) {
-            const payload = (await res.json()) as { certificate?: CertificateRecord };
-            if (active && payload.certificate) {
-              setCert(payload.certificate);
-              setLoading(false);
-              return;
-            }
-          }
-        } catch {
-          // ignore
-        }
-        if (active) setCert(null);
-      }
-      if (active) setLoading(false);
-    };
+    }
 
-    void load();
+    let active = true;
+    const unsub = subscribeCertificateByNumber(
+      targetNum,
+      (remote) => {
+        if (!active) return;
+        if (remote) {
+          setCert(remote);
+          setLoading(false);
+          return;
+        }
+        if (localFound) {
+          setCert(localFound);
+          setLoading(false);
+          return;
+        }
+        void fetch(`/api/public/certificates/${encodeURIComponent(targetNum)}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((payload: { certificate?: CertificateRecord } | null) => {
+            if (!active) return;
+            setCert(payload?.certificate ?? null);
+            setLoading(false);
+          })
+          .catch(() => {
+            if (!active) return;
+            setCert(null);
+            setLoading(false);
+          });
+      },
+      () => {
+        if (!active) return;
+        if (!localFound) setCert(null);
+        setLoading(false);
+      }
+    );
+
     return () => {
       active = false;
+      unsub();
     };
   }, [numero, localCerts]);
 

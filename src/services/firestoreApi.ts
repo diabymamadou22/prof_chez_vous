@@ -800,7 +800,11 @@ export async function updateEnrollmentDoc(
     if (updates.completedSessions !== undefined) cleanUpdates.completedSessions = updates.completedSessions;
     if (updates.totalSessions !== undefined) cleanUpdates.totalSessions = Math.max(1, Number(updates.totalSessions) || 1);
     if (updates.trainerNotes !== undefined) cleanUpdates.trainerNotes = clampStr(updates.trainerNotes, 1000);
-    if (updates.certificateNumber !== undefined) cleanUpdates.certificateNumber = clampStr(updates.certificateNumber, 64);
+    if (updates.certificateNumber === '') {
+      cleanUpdates.certificateNumber = deleteField();
+    } else if (updates.certificateNumber !== undefined) {
+      cleanUpdates.certificateNumber = clampStr(updates.certificateNumber, 64);
+    }
 
     await updateDoc(doc(db, 'enrollments', enrollmentId), cleanUpdates);
   } catch (error) {
@@ -1156,7 +1160,8 @@ export async function seedInitialCoursesIfEmpty(
   seedTrainers: Trainer[],
   seedSettings: SiteSettings,
   seedCategories: Category[] = [],
-  seedLevels: SchoolLevel[] = []
+  seedLevels: SchoolLevel[] = [],
+  options: { forceMissing?: boolean } = {}
 ): Promise<boolean> {
   const [coursesSnap, catsSnap, levelsSnap, trainersSnap, settingsSnap] = await Promise.all([
     getDocs(collection(db, 'courses')),
@@ -1165,6 +1170,15 @@ export async function seedInitialCoursesIfEmpty(
     getDocs(collection(db, 'trainers')),
     getDoc(doc(db, 'settings', 'site')),
   ]);
+
+  // Once Firestore has been initialized (settings/site exists or catalog already populated),
+  // do not re-seed deleted courses/trainers automatically on subsequent logins.
+  if (
+    !options.forceMissing &&
+    (settingsSnap.exists() || !coursesSnap.empty || !catsSnap.empty)
+  ) {
+    return false;
+  }
 
   let seededAny = false;
 
@@ -1186,7 +1200,7 @@ export async function seedInitialCoursesIfEmpty(
     }
     seededAny = true;
   }
-  if (trainersSnap.empty) {
+  if (trainersSnap.empty && !settingsSnap.exists()) {
     for (const t of seedTrainers) {
       await saveTrainerDoc(t);
     }

@@ -125,6 +125,7 @@ export function AdminDashboardPage() {
   const settings = useAppStore((s) => s.settings);
 
   const loginAdminWithCredentials = useAppStore((s) => s.loginAdminWithCredentials);
+  const loginWithGoogle = useAppStore((s) => s.loginWithGoogle);
   const adminUpdateCredentials = useAppStore((s) => s.adminUpdateCredentials);
   const adminUpdateEnrollment = useAppStore((s) => s.adminUpdateEnrollment);
   const adminEditEnrollment = useAppStore((s) => s.adminEditEnrollment);
@@ -165,6 +166,7 @@ export function AdminDashboardPage() {
   const [loginCode, setLoginCode] = useState('');
   const [showGateCode, setShowGateCode] = useState(false);
   const [gateBusy, setGateBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
   // Enrollments filters & quick direct enrollment
   const [search, setSearch] = useState('');
@@ -291,6 +293,34 @@ export function AdminDashboardPage() {
               Administration
             </h1>
           </div>
+          <div className="mt-3">
+            <button
+              type="button"
+              disabled={googleBusy || gateBusy}
+              onClick={async () => {
+                setGoogleBusy(true);
+                await loginWithGoogle();
+                setGoogleBusy(false);
+              }}
+              className="btn-pro w-full rounded-xl bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-60 py-2.5 px-3 text-sm font-semibold text-white min-h-[42px] flex items-center justify-center gap-2 shadow-sm"
+            >
+              <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                {googleBusy
+                  ? 'Connexion Google...'
+                  : 'Connexion Google (Temps réel multi-appareils)'}
+              </span>
+            </button>
+          </div>
+
+          <div className="relative my-3.5 flex items-center">
+            <div className="flex-grow border-t border-slate-200" />
+            <span className="mx-2.5 text-[11px] font-medium text-slate-400">
+              ou accès local
+            </span>
+            <div className="flex-grow border-t border-slate-200" />
+          </div>
+
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -298,7 +328,7 @@ export function AdminDashboardPage() {
               await loginAdminWithCredentials(loginUsername, loginCode);
               setGateBusy(false);
             }}
-            className="mt-3 space-y-2.5"
+            className="space-y-2.5"
           >
             <div>
               <label htmlFor="gate-user" className="block text-xs font-medium text-slate-700 mb-0.5">
@@ -356,8 +386,8 @@ export function AdminDashboardPage() {
             </div>
             <button
               type="submit"
-              disabled={gateBusy}
-              className="btn-pro w-full rounded-xl bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-60 py-2 text-sm font-semibold text-white min-h-[38px]"
+              disabled={gateBusy || googleBusy}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 py-2 text-sm font-semibold text-slate-800 min-h-[38px]"
             >
               {gateBusy ? 'Vérification...' : 'Se connecter'}
             </button>
@@ -464,13 +494,21 @@ export function AdminDashboardPage() {
         </h1>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {isLiveFirebase && (
+          {isLiveFirebase ? (
             <button
               type="button"
               onClick={() => void adminSeedFirebaseCatalog()}
               className="rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] min-h-[32px]"
             >
               Synchroniser catalogue
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void loginWithGoogle()}
+              className="rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 px-2.5 py-1 text-xs font-semibold text-[#F97316] min-h-[32px]"
+            >
+              Activer sync temps réel (Google)
             </button>
           )}
           <button

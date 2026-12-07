@@ -374,6 +374,7 @@ let isSyncingOffline = false;
 let liveCoursesHydrated = false;
 let liveCategoriesHydrated = false;
 let liveLevelsHydrated = false;
+let firestoreBootstrapped = false;
 let autoSeedAttempted = false;
 
 export const useAppStore = create<AppStore>((set, get) => ({
@@ -504,9 +505,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   init: () => {
     let roleUnsubs: (() => void)[] = [];
-    let expressBackendActive = false;
 
-    // Hydrate public catalog, categories, school levels & settings from Express server
+    // Secondary fallback hydration only if Firestore has not emitted yet
     void apiFetch<{
       courses: Course[];
       categories: Category[];
@@ -514,27 +514,40 @@ export const useAppStore = create<AppStore>((set, get) => ({
       settings: SiteSettings;
     }>('/api/public-state')
       .then((pub) => {
-        expressBackendActive = true;
-        if (get().isDemoMode) return;
+        const st = get();
+        if (st.isDemoMode || st.adminToken || firestoreBootstrapped) return;
         set((s) => ({
-          courses: Array.isArray(pub.courses) ? pub.courses : s.courses,
-          categories: Array.isArray(pub.categories) ? pub.categories : s.categories,
-          schoolLevels: Array.isArray(pub.schoolLevels) ? pub.schoolLevels : s.schoolLevels,
-          settings: pub.settings ? { ...s.settings, ...pub.settings } : s.settings,
+          courses:
+            !liveCoursesHydrated && Array.isArray(pub.courses) ? pub.courses : s.courses,
+          categories:
+            !liveCategoriesHydrated && Array.isArray(pub.categories)
+              ? pub.categories
+              : s.categories,
+          schoolLevels:
+            !liveLevelsHydrated && Array.isArray(pub.schoolLevels)
+              ? pub.schoolLevels
+              : s.schoolLevels,
+          settings: !firestoreBootstrapped && pub.settings ? { ...s.settings, ...pub.settings } : s.settings,
         }));
       })
       .catch(() => {
-        // Fallback to local seed / Firestore
+        // Firestore is the primary real-time source
       });
+
+    let pendingCourses: Course[] | null = null;
+    let pendingCategories: Category[] | null = null;
+    let pendingLevels: SchoolLevel[] | null = null;
 
     const unsubCourses = subscribePublicCourses(
       (liveCourses) => {
+        pendingCourses = liveCourses;
         if (liveCourses.length > 0) {
           liveCoursesHydrated = true;
+          firestoreBootstrapped = true;
         }
         const st = get();
-        if (st.isDemoMode || st.adminToken || (expressBackendActive && !st.isLiveFirebase)) return;
-        if (liveCourses.length > 0 || liveCoursesHydrated) {
+        if (st.isDemoMode || st.adminToken) return;
+        if (liveCourses.length > 0 || liveCoursesHydrated || firestoreBootstrapped) {
           set({ courses: liveCourses });
           saveSandboxState({ ...loadSandboxState(), courses: liveCourses });
         }
@@ -546,12 +559,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     const unsubCategories = subscribeCategories(
       (liveCategories) => {
+        pendingCategories = liveCategories;
         if (liveCategories.length > 0) {
           liveCategoriesHydrated = true;
+          firestoreBootstrapped = true;
         }
         const st = get();
-        if (st.isDemoMode || st.adminToken || (expressBackendActive && !st.isLiveFirebase)) return;
-        if (liveCategories.length > 0 || liveCategoriesHydrated) {
+        if (st.isDemoMode || st.adminToken) return;
+        if (liveCategories.length > 0 || liveCategoriesHydrated || firestoreBootstrapped) {
           set({ categories: liveCategories });
           saveSandboxState({ ...loadSandboxState(), categories: liveCategories });
         }
@@ -563,12 +578,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     const unsubLevels = subscribeSchoolLevels(
       (liveLevels) => {
+        pendingLevels = liveLevels;
         if (liveLevels.length > 0) {
           liveLevelsHydrated = true;
+          firestoreBootstrapped = true;
         }
         const st = get();
-        if (st.isDemoMode || st.adminToken || (expressBackendActive && !st.isLiveFirebase)) return;
-        if (liveLevels.length > 0 || liveLevelsHydrated) {
+        if (st.isDemoMode || st.adminToken) return;
+        if (liveLevels.length > 0 || liveLevelsHydrated || firestoreBootstrapped) {
           set({ schoolLevels: liveLevels });
           saveSandboxState({ ...loadSandboxState(), schoolLevels: liveLevels });
         }
@@ -579,12 +596,29 @@ export const useAppStore = create<AppStore>((set, get) => ({
     );
 
     const unsubSettings = subscribeSiteSettings((liveSettings) => {
+      if (liveSettings) {
+        firestoreBootstrapped = true;
+      }
       const st = get();
-      if (st.isDemoMode || st.adminToken || !liveSettings || (expressBackendActive && !st.isLiveFirebase)) return;
+      if (st.isDemoMode || st.adminToken || !liveSettings) return;
       set((s) => {
         const merged = { ...s.settings, ...liveSettings };
-        saveSandboxState({ ...loadSandboxState(), settings: merged });
-        return { settings: merged };
+        const nextCourses = pendingCourses ?? s.courses;
+        const nextCategories = pendingCategories ?? s.categories;
+        const nextLevels = pendingLevels ?? s.schoolLevels;
+        saveSandboxState({
+          ...loadSandboxState(),
+          courses: nextCourses,
+          categories: nextCategories,
+          schoolLevels: nextLevels,
+          settings: merged,
+        });
+        return {
+          courses: nextCourses,
+          categories: nextCategories,
+          schoolLevels: nextLevels,
+          settings: merged,
+        };
       });
     });
 
@@ -611,6 +645,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
             authReady: true,
             isLiveFirebase: true,
             isDemoMode: false,
+            adminToken: null,
+            adminUsername: null,
             user: profile,
           });
 
@@ -1096,24 +1132,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
 
     try {
-      let persisted = false;
-      try {
-        await apiFetch('/api/public/enrollments/batch', {
-          method: 'POST',
-          body: JSON.stringify({ child: newChild, enrollments: newEnrollments }),
-        });
-        persisted = true;
-      } catch {
-        // Fallback to Firestore below
-      }
-      if (state.isLiveFirebase || !persisted) {
-        await createMultiEnrollmentsBatch(newChild, newEnrollments);
-        if (auth.currentUser) {
-          try {
-            await createNotificationDoc(newNotif);
-          } catch {
-            // Notification failure does not block enrollment
-          }
+      await createMultiEnrollmentsBatch(newChild, newEnrollments);
+      if (auth.currentUser) {
+        try {
+          await createNotificationDoc(newNotif);
+        } catch {
+          // Notification failure does not block enrollment
         }
       }
       get().addToast(
@@ -1213,19 +1237,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
 
     try {
-      let persisted = false;
-      try {
-        await apiFetch('/api/public/teacher-applications', {
-          method: 'POST',
-          body: JSON.stringify(newApp),
-        });
-        persisted = true;
-      } catch {
-        // Fallback to Firestore
-      }
-      if (state.isLiveFirebase || !persisted) {
-        await createTeacherApplicationDoc(newApp);
-      }
+      await createTeacherApplicationDoc(newApp);
       get().addToast('success', 'Candidature enseignant envoyée ! L’administration vous contactera bientôt.');
       return newApp;
     } catch (error) {
@@ -1738,6 +1750,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } else if (!state.isDemoMode) {
       try {
         await deleteEnrollmentDoc(enrollmentId);
+        const linkedSessions = state.sessions.filter((s) => s.enrollmentId === enrollmentId);
+        await Promise.allSettled(linkedSessions.map((s) => deleteSessionDoc(s.id)));
       } catch (error) {
         get().addToast('error', formatActionError(error, 'Impossible de supprimer l’inscription.'));
         return false;
@@ -1883,6 +1897,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } else if (!state.isDemoMode) {
       try {
         await deleteCertificateDoc(certNumber);
+        const linkedEnrollments = state.enrollments.filter((e) => e.certificateNumber === certNumber);
+        await Promise.allSettled(
+          linkedEnrollments.map((e) => updateEnrollmentDoc(e.id, { certificateNumber: '' }))
+        );
       } catch (error) {
         get().addToast('error', formatActionError(error, 'Impossible de supprimer le certificat.'));
         return false;
@@ -2563,7 +2581,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         SEED_TRAINERS,
         SEED_SETTINGS,
         SEED_CATEGORIES,
-        SEED_SCHOOL_LEVELS
+        SEED_SCHOOL_LEVELS,
+        { forceMissing: true }
       );
       if (seeded) {
         get().addToast('success', 'Catalogue, catégories et classes initialisés dans Firestore !');
@@ -2594,6 +2613,29 @@ export const useAppStore = create<AppStore>((set, get) => ({
           teacherApplications: res.state.teacherApplications,
           trainers: res.state.trainers,
         });
+      } catch (error) {
+        get().addToast('error', formatActionError(error, 'Impossible de nettoyer les données d’exemple.'));
+        return false;
+      }
+    } else if (state.isLiveFirebase && state.user?.role === 'admin') {
+      try {
+        const seedUserIds = new Set(SEED_REGISTERED_USERS.map((u) => u.uid));
+        const seedChildIds = new Set(SEED_CHILDREN.map((c) => c.id));
+        const seedEnrollmentIds = new Set(SEED_ENROLLMENTS.map((e) => e.id));
+        const seedSessionIds = new Set(SEED_SESSIONS.map((s) => s.id));
+        const seedCertNumbers = new Set(SEED_CERTIFICATES.map((c) => c.certificateNumber));
+        const seedAppIds = new Set(SEED_TEACHER_APPLICATIONS.map((a) => a.id));
+        const seedTrainerIds = new Set(SEED_TRAINERS.map((t) => t.id));
+
+        await Promise.allSettled([
+          ...state.registeredUsers.filter((u) => seedUserIds.has(u.uid)).map((u) => deleteUserDoc(u.uid)),
+          ...state.children.filter((c) => seedChildIds.has(c.id)).map((c) => deleteChildDoc(c.id)),
+          ...state.enrollments.filter((e) => seedEnrollmentIds.has(e.id)).map((e) => deleteEnrollmentDoc(e.id)),
+          ...state.sessions.filter((s) => seedSessionIds.has(s.id)).map((s) => deleteSessionDoc(s.id)),
+          ...state.certificates.filter((c) => seedCertNumbers.has(c.certificateNumber)).map((c) => deleteCertificateDoc(c.certificateNumber)),
+          ...state.teacherApplications.filter((a) => seedAppIds.has(a.id)).map((a) => deleteTeacherApplicationDoc(a.id)),
+          ...state.trainers.filter((t) => seedTrainerIds.has(t.id)).map((t) => deleteTrainerDoc(t.id)),
+        ]);
       } catch (error) {
         get().addToast('error', formatActionError(error, 'Impossible de nettoyer les données d’exemple.'));
         return false;

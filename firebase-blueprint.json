@@ -1,0 +1,275 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Compte utilisateur de la plateforme (parent, formateur ou administrateur).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 250 },
+        "role": { "type": "string", "enum": ["parent", "formateur", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Child": {
+      "title": "Child",
+      "description": "Profil d'un enfant inscrit par un parent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firstName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "schoolLevel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "parentId", "firstName", "lastName", "birthDate", "schoolLevel", "createdAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Catégorie de formation configurée par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "active", "createdAt"]
+    },
+    "SchoolLevel": {
+      "title": "SchoolLevel",
+      "description": "Classe ou niveau scolaire disponible lors de l'inscription.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "order", "active", "createdAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Formation dispensée à domicile par un formateur certifié.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "ageRange": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "minAge": { "type": "number" },
+        "maxAge": { "type": "number" },
+        "level": { "type": "string", "enum": ["Débutant", "Intermédiaire", "Avancé"] },
+        "durationHours": { "type": "number" },
+        "sessionsCount": { "type": "number" },
+        "price": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 250000 },
+        "shortDescription": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "ageRange", "minAge", "maxAge", "level", "durationHours", "sessionsCount", "price", "imageUrl", "shortDescription", "description", "active", "createdAt"]
+    },
+    "Trainer": {
+      "title": "Trainer",
+      "description": "Formateur intervenant à domicile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "cityZone": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "email", "phone", "specialty", "cityZone", "active", "createdAt"]
+    },
+    "TeacherApplication": {
+      "title": "TeacherApplication",
+      "description": "Candidature d'un enseignant ou formateur déposée directement sur le site.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 200 },
+        "specialty": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "teachingTracks": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "cityZone": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "experience": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "availability": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["en_attente", "acceptee", "refusee"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "phone", "specialty", "teachingTracks", "cityZone", "experience", "availability", "status", "createdAt", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Inscription d'un enfant à une formation à domicile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentName": { "type": "string", "maxLength": 120 },
+        "parentEmail": { "type": "string", "maxLength": 200 },
+        "childId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "childName": { "type": "string", "maxLength": 160 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "maxLength": 140 },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "trainerName": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "preferredSchedule": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "status": { "type": "string", "enum": ["en_attente", "confirmee", "en_cours", "terminee", "refusee"] },
+        "paymentStatus": { "type": "string", "enum": ["en_attente", "paye", "echoue"] },
+        "paymentMethod": { "type": "string", "enum": ["mobile_money", "carte", "especes"] },
+        "amount": { "type": "number" },
+        "progressPercent": { "type": "number" },
+        "completedSessions": { "type": "number" },
+        "totalSessions": { "type": "number" },
+        "trainerNotes": { "type": "string", "maxLength": 1000 },
+        "certificateNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "parentId", "parentName", "parentEmail", "childId", "childName", "courseId", "courseTitle", "address", "preferredSchedule", "phone", "status", "paymentStatus", "paymentMethod", "amount", "progressPercent", "completedSessions", "totalSessions", "createdAt", "updatedAt"]
+    },
+    "Session": {
+      "title": "Session",
+      "description": "Séance planifiée ou effectuée à domicile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enrollmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionNumber": { "type": "number" },
+        "scheduledDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["planifiee", "effectuee", "annulee"] },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "enrollmentId", "parentId", "trainerId", "sessionNumber", "scheduledDate", "status", "createdAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Certificat officiel délivré à la fin de la formation, vérifiable publiquement via QR code.",
+      "type": "object",
+      "properties": {
+        "certificateNumber": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enrollmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "childName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "courseTitle": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "trainerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "issuedAtLabel": { "type": "string", "maxLength": 40 },
+        "valid": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["certificateNumber", "enrollmentId", "parentId", "childName", "courseTitle", "trainerName", "issuedAtLabel", "valid", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Notification in-app pour le parent lors d'un changement de statut ou d'une séance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "message", "read", "createdAt"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Paramètres complets de la plateforme configurés par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "maxLength": 80 },
+        "slogan": { "type": "string", "maxLength": 200 },
+        "logoUrl": { "type": "string", "maxLength": 250000 },
+        "heroSubtitle": { "type": "string", "maxLength": 160 },
+        "heroDescription": { "type": "string", "maxLength": 500 },
+        "officeAddress": { "type": "string", "maxLength": 250 },
+        "serviceCities": { "type": "string", "maxLength": 250 },
+        "openingHours": { "type": "string", "maxLength": 160 },
+        "directorName": { "type": "string", "maxLength": 120 },
+        "legalNotice": { "type": "string", "maxLength": 300 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "whatsappNumber": { "type": "string", "maxLength": 30 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "currency": { "type": "string", "maxLength": 16 },
+        "homeFee": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["siteName", "slogan", "contactPhone", "whatsappNumber", "contactEmail", "currency", "homeFee", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Profils utilisateurs et rôles (parent, formateur, admin)."
+    },
+    "/children/{childId}": {
+      "schema": { "$ref": "#/entities/Child" },
+      "description": "Enfants inscrits par les parents."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Catégories de formations gérées par l'administrateur."
+    },
+    "/schoolLevels/{levelId}": {
+      "schema": { "$ref": "#/entities/SchoolLevel" },
+      "description": "Classes et niveaux scolaires gérés par l'administrateur."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Catalogue public des formations à domicile."
+    },
+    "/trainers/{trainerId}": {
+      "schema": { "$ref": "#/entities/Trainer" },
+      "description": "Annuaire des formateurs certifiés."
+    },
+    "/teacherApplications/{appId}": {
+      "schema": { "$ref": "#/entities/TeacherApplication" },
+      "description": "Candidatures directes d'enseignants en attente de contact et validation."
+    },
+    "/enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/Enrollment" },
+      "description": "Inscriptions des enfants et suivi pédagogique/paiement."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/Session" },
+      "description": "Séances de formation réalisées ou planifiées."
+    },
+    "/certificates/{certId}": {
+      "schema": { "$ref": "#/entities/Certificate" },
+      "description": "Certificats délivrés, indexés par numéro unique pour vérification publique."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Notifications in-app destinées aux utilisateurs."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Paramètres globaux complets du site."
+    }
+  }
+}

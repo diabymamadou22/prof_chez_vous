@@ -1,0 +1,6 @@
+{
+  "name": "SavoirChezVous",
+  "description": "On vient chez vous, votre enfant apprend, il repart certifié. Formations à domicile encadrées avec certificat officiel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

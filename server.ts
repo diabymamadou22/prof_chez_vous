@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
@@ -58,7 +59,12 @@ interface VerifiedAdmin {
   username: string;
 }
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || '.data');
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : IS_VERCEL
+    ? path.join(os.tmpdir(), 'savoirchezvous-data')
+    : path.resolve('.data');
 const STATE_FILE = path.join(DATA_DIR, 'platform-state.json');
 const AUTH_FILE = path.join(DATA_DIR, 'admin-auth.json');
 
@@ -70,7 +76,14 @@ const INITIAL_HASH =
 
 const SESSION_SECRET =
   (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) ||
-  crypto.randomBytes(32).toString('hex');
+  (IS_VERCEL
+    ? crypto
+        .createHash('sha256')
+        .update(
+          `${INITIAL_HASH}:${process.env.ADMIN_USERNAME || INITIAL_USERNAME}:${process.env.ADMIN_PASSCODE || 'default'}:${process.env.VERCEL_PROJECT_ID || 'vercel'}`
+        )
+        .digest('hex')
+    : crypto.randomBytes(32).toString('hex'));
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -325,7 +338,9 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-async function startServer(): Promise<void> {
+export async function createApp(
+  options: { withFrontend?: boolean } = {}
+): Promise<express.Express> {
   loadAdminAuth();
   loadPlatformState();
 
@@ -1432,29 +1447,38 @@ async function startServer(): Promise<void> {
   });
 
   // --- Vite Dev Middleware / Production Static ---
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve('dist');
-    app.use(express.static(distDir));
-    app.get('*', (req: Request, res: Response, next: NextFunction) => {
-      if (req.path.startsWith('/api/')) {
-        next();
-        return;
-      }
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  if (options.withFrontend !== false) {
+    if (process.env.NODE_ENV !== 'production') {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve('dist');
+      app.use(express.static(distDir));
+      app.get('*', (req: Request, res: Response, next: NextFunction) => {
+        if (req.path.startsWith('/api/')) {
+          next();
+          return;
+        }
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
+  return app;
+}
+
+async function startServer(): Promise<void> {
+  const app = await createApp({ withFrontend: true });
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${port}`);
   });
 }
 
-void startServer();
+if (!IS_VERCEL) {
+  void startServer();
+}

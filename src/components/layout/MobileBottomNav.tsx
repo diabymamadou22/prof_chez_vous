@@ -47,7 +47,7 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-label="Navigation mobile"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 pb-safe bg-white/92 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-8px_28px_-16px_rgba(15,23,42,0.16)] select-none"
+      className="md:hidden shrink-0 z-40 pb-safe bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-8px_28px_-16px_rgba(15,23,42,0.16)] select-none"
     >
       <div className="grid grid-cols-4 h-14 max-w-lg mx-auto px-1">
         {tabs.map((tab) => {

@@ -6,7 +6,6 @@ import {
   useMotionTemplate,
   useMotionValue,
   useReducedMotion,
-  useScroll,
   useSpring,
 } from 'motion/react';
 
@@ -109,12 +108,36 @@ export function MotionAmbientBackdrop() {
  * Top hairline scroll progress ribbon reacting with spring inertia.
  */
 export function MotionScrollRibbon() {
-  const { scrollYProgress } = useScroll();
-  const scaleX = useSpring(scrollYProgress, {
+  const rawProgress = useMotionValue(0);
+  const scaleX = useSpring(rawProgress, {
     stiffness: 260,
     damping: 30,
     restDelta: 0.001,
   });
+
+  useEffect(() => {
+    const mainEl = document.getElementById('app-main-scroll');
+    const updateProgress = () => {
+      if (mainEl && mainEl.scrollHeight > mainEl.clientHeight + 2) {
+        const max = mainEl.scrollHeight - mainEl.clientHeight;
+        rawProgress.set(max > 0 ? Math.min(1, Math.max(0, mainEl.scrollTop / max)) : 0);
+        return;
+      }
+      const doc = document.documentElement;
+      const max = doc.scrollHeight - window.innerHeight;
+      rawProgress.set(max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0);
+    };
+
+    updateProgress();
+    window.addEventListener('scroll', updateProgress, { passive: true });
+    window.addEventListener('resize', updateProgress, { passive: true });
+    mainEl?.addEventListener('scroll', updateProgress, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updateProgress);
+      window.removeEventListener('resize', updateProgress);
+      mainEl?.removeEventListener('scroll', updateProgress);
+    };
+  }, [rawProgress]);
 
   return (
     <motion.div

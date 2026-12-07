@@ -16,10 +16,18 @@ export function Navbar() {
   const lastBrandClickRef = useRef(0);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 10);
+    const mainEl = document.getElementById('app-main-scroll');
+    const onScroll = () => {
+      const mainY = mainEl ? mainEl.scrollTop : 0;
+      setScrolled(window.scrollY > 10 || mainY > 10);
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    mainEl?.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      mainEl?.removeEventListener('scroll', onScroll);
+    };
   }, []);
 
   const handleBrandClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -54,7 +62,7 @@ export function Navbar() {
 
   return (
     <header
-      className={`sticky top-0 z-40 pt-safe bg-white/92 backdrop-blur-xl border-b transition-shadow duration-300 select-none ${
+      className={`max-md:static max-md:shrink-0 md:sticky md:top-0 z-40 pt-safe bg-white/95 backdrop-blur-xl border-b transition-shadow duration-300 select-none ${
         scrolled
           ? 'border-slate-200 shadow-[0_8px_24px_-16px_rgba(15,23,42,0.18)]'
           : 'border-slate-200/80'

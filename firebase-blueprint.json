@@ -269,7 +269,7 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSettings" },
-      "description": "Paramètres globaux complets du site."
+      "description": "Paramètres globaux du site (site) et FAQ parents (faq)."
     }
   }
 }

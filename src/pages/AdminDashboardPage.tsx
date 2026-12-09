@@ -23,6 +23,7 @@ import {
   FileSpreadsheet,
   FolderTree,
   GraduationCap,
+  HelpCircle,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -48,6 +49,7 @@ import {
   formatCurrency,
   getPaymentMethodLabel,
   inferCourseAgeBounds,
+  sortFaqs,
   sortSchoolLevels,
   type RegisteredPersonSummary,
 } from '../utils/businessRules';
@@ -70,6 +72,7 @@ import type {
   CourseLevel,
   Enrollment,
   EnrollmentStatus,
+  FaqItem,
   PaymentMethod,
   PaymentStatus,
   SchoolLevel,
@@ -87,6 +90,7 @@ type AdminTab =
   | 'courses'
   | 'trainers'
   | 'certificates'
+  | 'faq'
   | 'settings';
 
 const CHART_COLORS = ['#1E3A8A', '#F97316', '#059669', '#6366F1', '#DC2626'];
@@ -110,6 +114,7 @@ export function AdminDashboardPage() {
   const courses = useAppStore((s) => s.courses);
   const trainers = useAppStore((s) => s.trainers);
   const certificates = useAppStore((s) => s.certificates);
+  const faqs = useAppStore((s) => s.faqs);
   const settings = useAppStore((s) => s.settings);
 
   const loginWithEmail = useAppStore((s) => s.loginWithEmail);
@@ -139,6 +144,10 @@ export function AdminDashboardPage() {
   const adminSaveTrainer = useAppStore((s) => s.adminSaveTrainer);
   const adminToggleTrainerActive = useAppStore((s) => s.adminToggleTrainerActive);
   const adminDeleteTrainer = useAppStore((s) => s.adminDeleteTrainer);
+  const adminSaveFaq = useAppStore((s) => s.adminSaveFaq);
+  const adminToggleFaqActive = useAppStore((s) => s.adminToggleFaqActive);
+  const adminDeleteFaq = useAppStore((s) => s.adminDeleteFaq);
+  const adminSeedDefaultFaqs = useAppStore((s) => s.adminSeedDefaultFaqs);
   const adminSaveSettings = useAppStore((s) => s.adminSaveSettings);
   const adminSeedFirebaseCatalog = useAppStore((s) => s.adminSeedFirebaseCatalog);
   const adminCleanupDemoData = useAppStore((s) => s.adminCleanupDemoData);
@@ -210,6 +219,13 @@ export function AdminDashboardPage() {
   const [quickTrainerZone, setQuickTrainerZone] = useState('');
   const [editingCertificate, setEditingCertificate] = useState<CertificateRecord | null>(null);
 
+  // FAQ quick-add & edit modal state
+  const [quickFaqQuestion, setQuickFaqQuestion] = useState('');
+  const [quickFaqAnswer, setQuickFaqAnswer] = useState('');
+  const [quickFaqCategory, setQuickFaqCategory] = useState('');
+  const [quickFaqSaving, setQuickFaqSaving] = useState(false);
+  const [editingFaq, setEditingFaq] = useState<FaqItem | null>(null);
+
   // Reusable delete confirmation state
   const [confirmDelete, setConfirmDelete] = useState<{
     title: string;
@@ -256,6 +272,7 @@ export function AdminDashboardPage() {
   }, [selectedEnrollment, enrollments]);
 
   const sortedLevels = useMemo(() => sortSchoolLevels(schoolLevels, false), [schoolLevels]);
+  const sortedFaqs = useMemo(() => sortFaqs(faqs, false), [faqs]);
 
   const pendingTeacherApps = useMemo(
     () => teacherApplications.filter((a) => a.status === 'en_attente').length,
@@ -463,6 +480,7 @@ export function AdminDashboardPage() {
       icon: Users,
     },
     { id: 'certificates', label: `Certificats (${certificates.length})`, icon: Award },
+    { id: 'faq', label: `FAQ (${faqs.length})`, icon: HelpCircle },
     { id: 'settings', label: 'Paramètres', icon: Settings },
   ];
 
@@ -2162,6 +2180,201 @@ export function AdminDashboardPage() {
         </div>
       )}
 
+      {/* TAB 7B: PARENT FAQ MANAGEMENT */}
+      {tab === 'faq' && (
+        <div className="mt-2 space-y-2.5">
+          {/* Quick Inline Add FAQ */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const question = quickFaqQuestion.trim();
+              const answer = quickFaqAnswer.trim();
+              if (question.length < 5 || answer.length < 5) {
+                addToast('error', 'Veuillez saisir au moins 5 caractères pour la question et la réponse.');
+                return;
+              }
+              setQuickFaqSaving(true);
+              const nowIso = new Date().toISOString();
+              const nextOrder =
+                sortedFaqs.length > 0
+                  ? Math.min(1000, Math.max(...sortedFaqs.map((f) => f.order)) + 1)
+                  : 1;
+              const ok = await adminSaveFaq({
+                id: `faq_${Date.now()}`,
+                question,
+                answer,
+                ...(quickFaqCategory.trim() ? { category: quickFaqCategory.trim() } : {}),
+                order: nextOrder,
+                active: true,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              });
+              setQuickFaqSaving(false);
+              if (ok) {
+                setQuickFaqQuestion('');
+                setQuickFaqAnswer('');
+                setQuickFaqCategory('');
+              }
+            }}
+            className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3 space-y-2"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#1E3A8A] flex items-center gap-1.5">
+                <HelpCircle className="w-4 h-4 text-[#F97316]" aria-hidden="true" />
+                <span>Ajouter une question fréquente ({sortedFaqs.length})</span>
+              </h2>
+              {sortedFaqs.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => void adminSeedDefaultFaqs()}
+                  className="rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] min-h-[34px] self-start sm:self-auto"
+                >
+                  Charger les questions par défaut
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="sm:col-span-2">
+                <label htmlFor="quick-faq-question" className="block text-xs font-medium text-slate-600 mb-0.5">
+                  Question posée par les parents *
+                </label>
+                <input
+                  id="quick-faq-question"
+                  required
+                  minLength={5}
+                  maxLength={240}
+                  type="text"
+                  placeholder="Ex : Comment se déroulent les premiers cours à domicile ?"
+                  value={quickFaqQuestion}
+                  onChange={(e) => setQuickFaqQuestion(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm min-h-[36px]"
+                />
+              </div>
+              <div>
+                <label htmlFor="quick-faq-category" className="block text-xs font-medium text-slate-600 mb-0.5">
+                  Thème (optionnel)
+                </label>
+                <input
+                  id="quick-faq-category"
+                  maxLength={60}
+                  type="text"
+                  placeholder="Ex : Inscription, Tarifs, Suivi..."
+                  value={quickFaqCategory}
+                  onChange={(e) => setQuickFaqCategory(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm min-h-[36px]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="quick-faq-answer" className="block text-xs font-medium text-slate-600 mb-0.5">
+                Réponse claire pour les parents *
+              </label>
+              <textarea
+                id="quick-faq-answer"
+                required
+                minLength={5}
+                maxLength={2000}
+                rows={2}
+                placeholder="Rédigez une réponse simple et rassurante visible immédiatement sur la page d’accueil..."
+                value={quickFaqAnswer}
+                onChange={(e) => setQuickFaqAnswer(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={quickFaqSaving || quickFaqQuestion.trim().length < 5 || quickFaqAnswer.trim().length < 5}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316] hover:bg-orange-600 disabled:opacity-50 px-3.5 py-1.5 text-xs font-semibold text-white min-h-[36px]"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{quickFaqSaving ? 'Enregistrement...' : 'Ajouter à la FAQ'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Existing FAQ List */}
+          {sortedFaqs.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-center space-y-2.5">
+              <p className="text-xs sm:text-sm text-slate-600">
+                Aucune question fréquente enregistrée pour le moment. La section FAQ reste masquée sur l’accueil tant qu’elle est vide.
+              </p>
+              <button
+                type="button"
+                onClick={() => void adminSeedDefaultFaqs()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-3.5 py-2 text-xs font-semibold text-white min-h-[36px]"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Charger les 5 questions par défaut</span>
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+              {sortedFaqs.map((faq) => (
+                <div key={faq.id} className="p-2.5 sm:p-3 flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-semibold text-slate-900 text-xs sm:text-sm leading-snug">
+                      {faq.question}
+                    </p>
+                    <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                      {faq.answer}
+                    </p>
+                    <p className="text-[11px] text-slate-500 tabular-nums">
+                      Ordre {faq.order} · {faq.category || 'Général'} ·{' '}
+                      <span className={faq.active ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
+                        {faq.active ? 'Visible' : 'Masquée'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={faq.active ? `Masquer ${faq.question}` : `Afficher ${faq.question}`}
+                      title={faq.active ? 'Masquer sur l’accueil' : 'Afficher sur l’accueil'}
+                      onClick={() => void adminToggleFaqActive(faq.id)}
+                      className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50 min-w-[34px] min-h-[34px] inline-flex items-center justify-center"
+                    >
+                      {faq.active ? (
+                        <Eye className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                      ) : (
+                        <EyeOff className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Modifier ${faq.question}`}
+                      onClick={() => setEditingFaq(faq)}
+                      className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50 min-w-[34px] min-h-[34px] inline-flex items-center justify-center"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Supprimer ${faq.question}`}
+                      onClick={() =>
+                        setConfirmDelete({
+                          title: 'Supprimer cette question ?',
+                          description: `La question "${faq.question}" sera supprimée de la FAQ sur tous les appareils.`,
+                          onConfirm: async () => {
+                            await adminDeleteFaq(faq.id);
+                          },
+                        })
+                      }
+                      className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50 min-w-[34px] min-h-[34px] inline-flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB 8: COMPLETE PLATFORM SETTINGS */}
       {tab === 'settings' && (
         <form
@@ -2452,6 +2665,7 @@ export function AdminDashboardPage() {
                   enrollments,
                   sessions,
                   certificates,
+                  faqs,
                 };
                 const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
                   type: 'application/json;charset=utf-8',
@@ -4689,6 +4903,138 @@ export function AdminDashboardPage() {
               <button
                 type="submit"
                 className="rounded-lg bg-[#1E3A8A] px-4 py-1.5 text-xs sm:text-sm font-semibold text-white"
+              >
+                Enregistrer
+              </button>
+            </div>
+          </form>
+        )}
+      </MotionModal>
+
+      {/* EDIT FAQ MODAL */}
+      <MotionModal
+        open={Boolean(editingFaq)}
+        onClose={() => setEditingFaq(null)}
+        labelledBy="edit-faq-title"
+        maxWidthClass="max-w-lg"
+        compact
+      >
+        {editingFaq && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const ok = await adminSaveFaq(editingFaq);
+              if (ok) setEditingFaq(null);
+            }}
+            className="space-y-2.5"
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="edit-faq-title" className="font-display text-base sm:text-lg font-bold text-[#1E3A8A] leading-tight">
+                Modifier la question FAQ
+              </h2>
+              <button
+                type="button"
+                aria-label="Fermer"
+                onClick={() => setEditingFaq(null)}
+                className="p-1 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div>
+              <label htmlFor="edit-faq-question" className="block text-xs font-medium text-slate-600 mb-0.5">
+                Question *
+              </label>
+              <input
+                id="edit-faq-question"
+                required
+                minLength={5}
+                maxLength={240}
+                type="text"
+                value={editingFaq.question}
+                onChange={(e) => setEditingFaq({ ...editingFaq, question: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[38px]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="edit-faq-category" className="block text-xs font-medium text-slate-600 mb-0.5">
+                  Thème (optionnel)
+                </label>
+                <input
+                  id="edit-faq-category"
+                  maxLength={60}
+                  type="text"
+                  placeholder="Ex : Tarifs, Organisation..."
+                  value={editingFaq.category || ''}
+                  onChange={(e) =>
+                    setEditingFaq({ ...editingFaq, category: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[38px]"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-faq-order" className="block text-xs font-medium text-slate-600 mb-0.5">
+                  Ordre d’affichage
+                </label>
+                <input
+                  id="edit-faq-order"
+                  required
+                  type="number"
+                  min={0}
+                  max={1000}
+                  value={editingFaq.order}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    setEditingFaq({
+                      ...editingFaq,
+                      order: Number.isFinite(parsed) && parsed >= 0 ? Math.min(1000, parsed) : 0,
+                    });
+                  }}
+                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[38px]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="edit-faq-answer" className="block text-xs font-medium text-slate-600 mb-0.5">
+                Réponse *
+              </label>
+              <textarea
+                id="edit-faq-answer"
+                required
+                minLength={5}
+                maxLength={2000}
+                rows={4}
+                value={editingFaq.answer}
+                onChange={(e) => setEditingFaq({ ...editingFaq, answer: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editingFaq.active}
+                onChange={(e) => setEditingFaq({ ...editingFaq, active: e.target.checked })}
+                className="accent-[#1E3A8A] w-4 h-4"
+              />
+              <span>Visible sur la page d’accueil</span>
+            </label>
+
+            <div className="flex justify-end gap-1.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditingFaq(null)}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs sm:text-sm"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-4 py-1.5 text-xs sm:text-sm font-semibold text-white"
               >
                 Enregistrer
               </button>

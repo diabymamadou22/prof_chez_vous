@@ -6,6 +6,7 @@
 3. **Verrouillage d'état terminal** : Une inscription passée à `status == 'terminee'` ou `status == 'refusee'` ne peut plus être modifiée par un parent ou formateur (seul l'administrateur peut effectuer une correction).
 4. **Intégrité référentielle et temporelle** : Toute création d'inscription vérifie l'existence de la formation (`/courses/{courseId}`) et de l'enfant (`/children/{childId}`), et impose `createdAt == request.time`.
 5. **Vérification publique sécurisée des certificats** : `/certificates/{certId}` autorise la lecture unitaire (`get`) par ID valide pour la page `/verifier/:numero`, sans jamais autoriser `list` au public ni exposer d'adresse, téléphone ou email.
+6. **Paramètres et FAQ publics sans PII et écriture admin uniquement** : `/settings/{settingId}` (`site`, `faq`) autorise la lecture publique de configurations sans données personnelles, mais toute écriture exige `isAdmin()` avec validation stricte `isValidSiteSettings()`.
 
 ## 2. Les "Dirty Dozen" Payloads (Tentatives d'Attaque Bloquées)
 1. **Escalade de privilège à l'inscription** : `{ uid: "u1", role: "admin", ... }` sur `/users/u1` -> `PERMISSION_DENIED`.
@@ -19,4 +20,4 @@
 9. **Modification après état terminal** : Formateur tentant de modifier une inscription déjà `status: 'terminee'` -> `PERMISSION_DENIED`.
 10. **Création de certificat par un parent** : `setDoc(/certificates/FAKE-01, ...)` par un utilisateur `parent` -> `PERMISSION_DENIED`.
 11. **Scraping de certificats** : `getDocs(collection(db, 'certificates'))` par un utilisateur anonyme -> `PERMISSION_DENIED` (`allow list: if isAdmin()`).
-12. **Modification des paramètres globaux par non-admin** : `updateDoc(/settings/site, { homeFee: 0 })` par un formateur -> `PERMISSION_DENIED`.
+12. **Modification des paramètres globaux ou FAQ par non-admin** : `updateDoc(/settings/site, { homeFee: 0 })` ou écriture sur `/settings/faq` par un formateur ou parent -> `PERMISSION_DENIED`.

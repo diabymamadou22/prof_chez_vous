@@ -25,6 +25,7 @@ import type {
   Course,
   CourseLevel,
   Enrollment,
+  FaqItem,
   SchoolLevel,
   SiteSettings,
   TeacherApplication,
@@ -37,6 +38,7 @@ import {
   sortByCreatedAsc,
   sortByCreatedDesc,
   sortCertificatesDesc,
+  sortFaqs,
   sortSchoolLevels,
   sortSessionsAsc,
   sortUsersDesc,
@@ -45,6 +47,10 @@ import {
 export interface SnapshotMeta {
   fromCache: boolean;
   hasPendingWrites: boolean;
+}
+
+export interface FaqSnapshotMeta extends SnapshotMeta {
+  initialized: boolean;
 }
 
 function tsToIso(val: unknown): string {
@@ -305,6 +311,109 @@ export function subscribeSchoolLevels(
       if (onErrorFallback) onErrorFallback();
       if (isTransientUnavailableError(error)) return;
       logFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+function sanitizeFaqItem(faq: FaqItem, fallbackNow = new Date().toISOString()): FaqItem {
+  const category = clampStr(faq.category, 60);
+  return {
+    id: clampStr(faq.id, 128) || `faq_${Date.now()}`,
+    question: withMinStr(faq.question, 5, 240, 'Question fréquente'),
+    answer: withMinStr(faq.answer, 5, 2000, 'Réponse à préciser'),
+    ...(category ? { category } : {}),
+    order: clampNum(faq.order, 0, 1000, 1),
+    active: Boolean(faq.active),
+    createdAt: typeof faq.createdAt === 'string' && faq.createdAt ? faq.createdAt : fallbackNow,
+    updatedAt: typeof faq.updatedAt === 'string' && faq.updatedAt ? faq.updatedAt : fallbackNow,
+  };
+}
+
+function parseFaqRegistryPayload(rawLogoUrl: unknown): FaqItem[] {
+  if (typeof rawLogoUrl !== 'string' || !rawLogoUrl.trim()) return [];
+  try {
+    const parsed = JSON.parse(rawLogoUrl) as { items?: unknown } | unknown[];
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+    const nowIso = new Date().toISOString();
+    const items: FaqItem[] = rawList
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+      .map((entry) =>
+        sanitizeFaqItem(
+          {
+            id: typeof entry.id === 'string' ? entry.id : '',
+            question: typeof entry.question === 'string' ? entry.question : '',
+            answer: typeof entry.answer === 'string' ? entry.answer : '',
+            ...(typeof entry.category === 'string' ? { category: entry.category } : {}),
+            order: Number(entry.order ?? 1),
+            active: entry.active !== false,
+            createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : nowIso,
+            updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : nowIso,
+          },
+          nowIso
+        )
+      )
+      .filter((item) => item.id.length > 0 && item.question.length >= 5);
+    return sortFaqs(items, false);
+  } catch {
+    return [];
+  }
+}
+
+function buildFaqRegistryDocPayload(faqs: FaqItem[]) {
+  const nowIso = new Date().toISOString();
+  const normalized = sortFaqs(
+    faqs.map((item) => sanitizeFaqItem(item, nowIso)),
+    false
+  );
+  const encoded = JSON.stringify({
+    v: 1,
+    initialized: true,
+    items: normalized,
+  });
+  if (encoded.length > 245_000) {
+    throw new Error('La liste FAQ dépasse la limite de stockage autorisée.');
+  }
+  return {
+    siteName: 'FAQ Parents',
+    slogan: 'Questions fréquentes des parents',
+    logoUrl: encoded,
+    contactPhone: '+22300000000',
+    whatsappNumber: '+22300000000',
+    contactEmail: 'faq@myclassroom.local',
+    currency: 'FAQ',
+    homeFee: 0,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export function subscribeFaqs(
+  onData: (faqs: FaqItem[], meta: FaqSnapshotMeta) => void,
+  onErrorFallback?: () => void
+): Unsubscribe {
+  const path = 'settings/faq';
+  return onSnapshot(
+    doc(db, 'settings', 'faq'),
+    (snap) => {
+      const baseMeta: SnapshotMeta = {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      };
+      if (!snap.exists()) {
+        onData([], { ...baseMeta, initialized: false });
+        return;
+      }
+      const data = snap.data();
+      const items = parseFaqRegistryPayload(data?.logoUrl);
+      onData(items, { ...baseMeta, initialized: true });
+    },
+    (error) => {
+      if (onErrorFallback) onErrorFallback();
+      if (isTransientUnavailableError(error)) return;
+      logFirestoreError(error, OperationType.GET, path);
     }
   );
 }
@@ -1273,6 +1382,37 @@ export async function deleteTeacherApplicationDoc(appId: string): Promise<void> 
   }
 }
 
+export async function saveFaqDoc(faq: FaqItem): Promise<void> {
+  const path = 'settings/faq';
+  const ref = doc(db, 'settings', 'faq');
+  try {
+    const snap = await getDoc(ref);
+    const existing = snap.exists() ? parseFaqRegistryPayload(snap.data()?.logoUrl) : [];
+    const cleaned = sanitizeFaqItem(faq);
+    const nextItems = existing.some((item) => item.id === cleaned.id)
+      ? existing.map((item) =>
+          item.id === cleaned.id ? { ...cleaned, createdAt: item.createdAt } : item
+        )
+      : [...existing, cleaned];
+    await setDoc(ref, buildFaqRegistryDocPayload(nextItems));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteFaqDoc(faqId: string): Promise<void> {
+  const path = 'settings/faq';
+  const ref = doc(db, 'settings', 'faq');
+  try {
+    const snap = await getDoc(ref);
+    const existing = snap.exists() ? parseFaqRegistryPayload(snap.data()?.logoUrl) : [];
+    const nextItems = existing.filter((item) => item.id !== faqId);
+    await setDoc(ref, buildFaqRegistryDocPayload(nextItems));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function saveSiteSettingsDoc(settings: SiteSettings): Promise<void> {
   const path = 'settings/site';
   try {
@@ -1299,21 +1439,50 @@ export async function saveSiteSettingsDoc(settings: SiteSettings): Promise<void>
   }
 }
 
+export async function seedInitialFaqsIfEmpty(
+  seedFaqs: FaqItem[],
+  options: { force?: boolean } = {}
+): Promise<boolean> {
+  if (seedFaqs.length === 0) return false;
+  const path = 'settings/faq';
+  const ref = doc(db, 'settings', 'faq');
+  try {
+    const snap = await getDoc(ref);
+    if (!options.force && snap.exists()) {
+      return false;
+    }
+    const existing = snap.exists() ? parseFaqRegistryPayload(snap.data()?.logoUrl) : [];
+    const existingIds = new Set(existing.map((f) => f.id));
+    const additions = seedFaqs.filter((f) => !existingIds.has(f.id));
+    if (snap.exists() && additions.length === 0) {
+      return false;
+    }
+    const nextItems = snap.exists() ? [...existing, ...additions] : seedFaqs;
+    await setDoc(ref, buildFaqRegistryDocPayload(nextItems));
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function seedInitialCoursesIfEmpty(
   seedCourses: Course[],
   seedTrainers: Trainer[],
   seedSettings: SiteSettings,
   seedCategories: Category[] = [],
   seedLevels: SchoolLevel[] = [],
-  options: { forceMissing?: boolean } = {}
+  options: { forceMissing?: boolean } = {},
+  seedFaqs: FaqItem[] = []
 ): Promise<boolean> {
-  const [coursesSnap, catsSnap, levelsSnap, trainersSnap, settingsSnap] = await Promise.all([
-    getDocs(collection(db, 'courses')),
-    getDocs(collection(db, 'categories')),
-    getDocs(collection(db, 'schoolLevels')),
-    getDocs(collection(db, 'trainers')),
-    getDoc(doc(db, 'settings', 'site')),
-  ]);
+  const [coursesSnap, catsSnap, levelsSnap, trainersSnap, faqSnap, settingsSnap] =
+    await Promise.all([
+      getDocs(collection(db, 'courses')),
+      getDocs(collection(db, 'categories')),
+      getDocs(collection(db, 'schoolLevels')),
+      getDocs(collection(db, 'trainers')),
+      getDoc(doc(db, 'settings', 'faq')),
+      getDoc(doc(db, 'settings', 'site')),
+    ]);
 
   // Once Firestore has been initialized (settings/site or any catalog/team doc exists),
   // never re-seed or overwrite user-added/modified/deleted data after a git push or login.
@@ -1352,6 +1521,10 @@ export async function seedInitialCoursesIfEmpty(
     for (const t of seedTrainers) {
       await saveTrainerDoc(t);
     }
+    seededAny = true;
+  }
+  if (!faqSnap.exists() && seedFaqs.length > 0 && !settingsSnap.exists()) {
+    await setDoc(doc(db, 'settings', 'faq'), buildFaqRegistryDocPayload(seedFaqs));
     seededAny = true;
   }
   if (!settingsSnap.exists()) {

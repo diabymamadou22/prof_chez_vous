@@ -6,6 +6,7 @@ import type {
   ChildProfile,
   Course,
   Enrollment,
+  FaqItem,
   SchoolLevel,
   SiteSettings,
   TeacherApplication,
@@ -644,5 +645,63 @@ export const SEED_NOTIFICATIONS: AppNotification[] = [
     message: 'Marc Kouassi interviendra à votre domicile samedi à 14h30 pour la séance 6 de Physique.',
     read: false,
     createdAt: '2026-12-04T08:30:00.000Z',
+  },
+];
+
+export const SEED_FAQS: FaqItem[] = [
+  {
+    id: 'faq_inscription_sans_paiement',
+    question: 'Comment inscrire mon enfant et faut-il payer en ligne ?',
+    answer:
+      'Aucun paiement n’est demandé sur le site lors de l’inscription. Vous choisissez la ou les formations adaptées, renseignez la classe de l’élève, vos disponibilités et votre numéro de téléphone. Notre équipe vous recontacte rapidement pour confirmer le démarrage avec le formateur.',
+    category: 'Inscription',
+    order: 1,
+    active: true,
+    createdAt: '2026-11-15T08:00:00.000Z',
+    updatedAt: '2026-11-15T08:00:00.000Z',
+  },
+  {
+    id: 'faq_selection_formateurs',
+    question: 'Comment sont sélectionnés les formateurs à domicile ?',
+    answer:
+      'Chaque formateur est vérifié sur dossier, niveau académique et expérience pédagogique avant d’intégrer notre équipe. Nous associons à chaque élève un enseignant ou professionnel qualifié dans la matière demandée et proche de votre quartier.',
+    category: 'Formateurs',
+    order: 2,
+    active: true,
+    createdAt: '2026-11-15T08:05:00.000Z',
+    updatedAt: '2026-11-15T08:05:00.000Z',
+  },
+  {
+    id: 'faq_horaires_flexibles',
+    question: 'Peut-on choisir les jours et heures des séances à domicile ?',
+    answer:
+      'Oui. Lors de l’inscription, vous indiquez vos créneaux préférés (mercredi après-midi, soirées en semaine ou week-end). En cas d’imprévu scolaire ou familial, une séance peut être reprogrammée à l’avance avec le formateur ou l’administration.',
+    category: 'Organisation',
+    order: 3,
+    active: true,
+    createdAt: '2026-11-15T08:10:00.000Z',
+    updatedAt: '2026-11-15T08:10:00.000Z',
+  },
+  {
+    id: 'faq_tarifs_deplacement',
+    question: 'Les frais de déplacement du formateur sont-ils inclus ?',
+    answer:
+      'Le tarif affiché sur chaque fiche de formation correspond à l’ensemble des séances prévues. Si des frais de déplacement s’appliquent selon les paramètres du programme, ils sont affichés clairement dans le récapitulatif avant la validation de votre demande.',
+    category: 'Tarifs',
+    order: 4,
+    active: true,
+    createdAt: '2026-11-15T08:15:00.000Z',
+    updatedAt: '2026-11-15T08:15:00.000Z',
+  },
+  {
+    id: 'faq_suivi_certificat',
+    question: 'Comment suivre la progression et obtenir le certificat final ?',
+    answer:
+      'Depuis l’Espace Parent, vous consultez à tout moment l’avancement des séances validées et les comptes rendus du formateur. En fin de parcours, un certificat officiel téléchargeable en PDF avec code de vérification unique est délivré pour attester des acquis.',
+    category: 'Suivi & Certificats',
+    order: 5,
+    active: true,
+    createdAt: '2026-11-15T08:20:00.000Z',
+    updatedAt: '2026-11-15T08:20:00.000Z',
   },
 ];

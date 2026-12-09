@@ -4,6 +4,7 @@ import type {
   Course,
   Enrollment,
   EnrollmentStatus,
+  FaqItem,
   PaymentMethod,
   PaymentStatus,
   SchoolLevel,
@@ -564,6 +565,16 @@ export function sortSessionsAsc<T extends { sessionNumber: number; createdAt?: s
     const diff = toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt);
     return diff !== 0 ? diff : a.id.localeCompare(b.id);
   });
+}
+
+export function sortFaqs(faqs: FaqItem[], onlyActive = false): FaqItem[] {
+  return [...faqs]
+    .filter((item) => (onlyActive ? item.active : true))
+    .sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      const diff = toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt);
+      return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    });
 }
 
 

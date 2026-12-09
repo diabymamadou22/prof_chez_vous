@@ -20,6 +20,7 @@ import {
   deleteChildDoc,
   deleteCourseDoc,
   deleteEnrollmentDoc,
+  deleteFaqDoc,
   deleteSchoolLevelDoc,
   deleteSessionDoc,
   deleteTeacherApplicationDoc,
@@ -28,11 +29,14 @@ import {
   markNotificationReadDoc,
   saveCategoryDoc,
   saveCourseDoc,
+  saveFaqDoc,
   saveSchoolLevelDoc,
   saveSiteSettingsDoc,
   saveTrainerDoc,
   seedInitialCoursesIfEmpty,
+  seedInitialFaqsIfEmpty,
   subscribeCategories,
+  subscribeFaqs,
   subscribePublicCourses,
   subscribeRoleCollections,
   subscribeSchoolLevels,
@@ -54,6 +58,7 @@ import {
   SEED_COURSES,
   SEED_DEMO_USERS,
   SEED_ENROLLMENTS,
+  SEED_FAQS,
   SEED_NOTIFICATIONS,
   SEED_REGISTERED_USERS,
   SEED_SCHOOL_LEVELS,
@@ -71,6 +76,7 @@ import type {
   Course,
   Enrollment,
   EnrollmentStatus,
+  FaqItem,
   PaymentMethod,
   PaymentStatus,
   SchoolLevel,
@@ -120,6 +126,7 @@ interface SandboxState {
   categories: Category[];
   schoolLevels: SchoolLevel[];
   courses: Course[];
+  faqs: FaqItem[];
   trainers: Trainer[];
   teacherApplications: TeacherApplication[];
   enrollments: Enrollment[];
@@ -147,6 +154,7 @@ function loadSandboxState(): SandboxState {
     categories: SEED_CATEGORIES,
     schoolLevels: SEED_SCHOOL_LEVELS,
     courses: SEED_COURSES,
+    faqs: SEED_FAQS,
     trainers: SEED_TRAINERS,
     teacherApplications: SEED_TEACHER_APPLICATIONS,
     enrollments: SEED_ENROLLMENTS,
@@ -174,6 +182,7 @@ function loadSandboxState(): SandboxState {
             ? parsed.schoolLevels
             : defaults.schoolLevels,
         courses: parsed.courses ?? defaults.courses,
+        faqs: parsed.faqs ?? defaults.faqs,
         trainers: parsed.trainers ?? defaults.trainers,
         teacherApplications: parsed.teacherApplications ?? defaults.teacherApplications,
         enrollments: parsed.enrollments ?? defaults.enrollments,
@@ -236,6 +245,7 @@ interface AppStore {
   categories: Category[];
   schoolLevels: SchoolLevel[];
   courses: Course[];
+  faqs: FaqItem[];
   children: ChildProfile[];
   trainers: Trainer[];
   teacherApplications: TeacherApplication[];
@@ -342,6 +352,10 @@ interface AppStore {
     updates: Partial<Omit<TeacherApplication, 'id' | 'createdAt' | 'updatedAt'>>
   ) => Promise<boolean>;
   adminDeleteTeacherApplication: (appId: string) => Promise<boolean>;
+  adminSaveFaq: (faq: FaqItem) => Promise<boolean>;
+  adminToggleFaqActive: (faqId: string) => Promise<boolean>;
+  adminDeleteFaq: (faqId: string) => Promise<boolean>;
+  adminSeedDefaultFaqs: () => Promise<boolean>;
   adminSaveSettings: (settings: SiteSettings) => Promise<boolean>;
   adminSeedFirebaseCatalog: () => Promise<void>;
   adminCleanupDemoData: () => Promise<boolean>;
@@ -354,6 +368,7 @@ let isSyncingOffline = false;
 let liveCoursesHydrated = false;
 let liveCategoriesHydrated = false;
 let liveLevelsHydrated = false;
+let liveFaqsHydrated = false;
 let firestoreBootstrapped = false;
 let autoSeedAttempted = false;
 let activeInitCleanup: (() => void) | null = null;
@@ -447,6 +462,12 @@ async function executeOfflineAdminAction(action: OfflineAdminAction): Promise<vo
     case 'delete_child':
       await deleteChildDoc(action.childId);
       return;
+    case 'save_faq':
+      await saveFaqDoc(action.faq);
+      return;
+    case 'delete_faq':
+      await deleteFaqDoc(action.faqId);
+      return;
     case 'save_settings':
       await saveSiteSettingsDoc(action.settings);
       return;
@@ -472,6 +493,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     initialLiveSnapshot?.courses?.length
       ? initialLiveSnapshot.courses
       : initialSandbox.courses,
+  faqs:
+    initialLiveSnapshot?.faqs !== undefined
+      ? initialLiveSnapshot.faqs
+      : initialSandbox.faqs,
   children: initialLiveSnapshot?.children ?? [],
   trainers: initialLiveSnapshot?.trainers ?? [],
   teacherApplications: initialLiveSnapshot?.teacherApplications ?? [],
@@ -653,6 +678,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     let pendingCourses: Course[] | null = null;
     let pendingCategories: Category[] | null = null;
     let pendingLevels: SchoolLevel[] | null = null;
+    let pendingFaqs: FaqItem[] | null = null;
 
     const unsubCourses = subscribePublicCourses(
       (liveCourses, meta) => {
@@ -726,6 +752,32 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
     );
 
+    const unsubFaqs = subscribeFaqs(
+      (liveFaqs, meta) => {
+        if (!meta.fromCache) {
+          set({ isLiveFirebase: true });
+        }
+        if (!meta.initialized) {
+          // settings/faq doc not created yet: preserve initial defaults until admin edits or seeds
+          pendingFaqs = null;
+          return;
+        }
+        pendingFaqs = liveFaqs;
+        liveFaqsHydrated = true;
+        firestoreBootstrapped = true;
+        if (get().isDemoMode) return;
+        const authoritative = !meta.fromCache || liveFaqs.length > 0;
+        if (authoritative) {
+          set({ faqs: liveFaqs });
+          saveSandboxState({ ...loadSandboxState(), faqs: liveFaqs });
+          saveOfflineLiveSnapshot({ faqs: liveFaqs });
+        }
+      },
+      () => {
+        // Fallback already seeded in state
+      }
+    );
+
     const unsubSettings = subscribeSiteSettings((liveSettings, meta) => {
       if (!meta.fromCache) {
         set({ isLiveFirebase: true });
@@ -739,23 +791,27 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const nextCourses = pendingCourses ?? s.courses;
         const nextCategories = pendingCategories ?? s.categories;
         const nextLevels = pendingLevels ?? s.schoolLevels;
+        const nextFaqs = liveFaqsHydrated && pendingFaqs !== null ? pendingFaqs : s.faqs;
         saveSandboxState({
           ...loadSandboxState(),
           courses: nextCourses,
           categories: nextCategories,
           schoolLevels: nextLevels,
+          faqs: nextFaqs,
           settings: merged,
         });
         saveOfflineLiveSnapshot({
           courses: nextCourses,
           categories: nextCategories,
           schoolLevels: nextLevels,
+          faqs: nextFaqs,
           settings: merged,
         });
         return {
           courses: nextCourses,
           categories: nextCategories,
           schoolLevels: nextLevels,
+          faqs: nextFaqs,
           settings: merged,
         };
       });
@@ -854,8 +910,17 @@ export const useAppStore = create<AppStore>((set, get) => ({
             SEED_TRAINERS,
             SEED_SETTINGS,
             SEED_CATEGORIES,
-            SEED_SCHOOL_LEVELS
-          ).catch(() => {});
+            SEED_SCHOOL_LEVELS,
+            {},
+            SEED_FAQS
+          )
+            .then((seededAll) => {
+              if (!seededAll) {
+                return seedInitialFaqsIfEmpty(SEED_FAQS);
+              }
+              return false;
+            })
+            .catch(() => {});
         }
 
         roleUnsubs = subscribeRoleCollections(profile, {
@@ -957,6 +1022,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       unsubCourses();
       unsubCategories();
       unsubLevels();
+      unsubFaqs();
       unsubSettings();
       roleUnsubs.forEach((u) => u());
       if (activeInitCleanup === cleanup) {
@@ -2843,6 +2909,138 @@ export const useAppStore = create<AppStore>((set, get) => ({
     return true;
   },
 
+  adminSaveFaq: async (faq) => {
+    const state = get();
+    const nowIso = new Date().toISOString();
+    const cleanedFaq: FaqItem = {
+      ...faq,
+      question: faq.question.trim(),
+      answer: faq.answer.trim(),
+      ...(faq.category?.trim() ? { category: faq.category.trim() } : { category: undefined }),
+      order: Math.max(0, Math.min(1000, Number(faq.order) || 1)),
+      updatedAt: nowIso,
+    };
+    const applyLocal = () => {
+      const exists = state.faqs.some((f) => f.id === cleanedFaq.id);
+      const nextFaqs = exists
+        ? state.faqs.map((f) => (f.id === cleanedFaq.id ? cleanedFaq : f))
+        : [...state.faqs, cleanedFaq];
+      liveFaqsHydrated = true;
+      set({ faqs: nextFaqs });
+      return nextFaqs;
+    };
+    const queueOffline = () => {
+      const nextFaqs = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), faqs: nextFaqs });
+      saveOfflineLiveSnapshot({ faqs: nextFaqs });
+      enqueueOfflineAdminAction({
+        id: `adm_faq_save_${cleanedFaq.id}`,
+        kind: 'save_faq',
+        targetId: cleanedFaq.id,
+        faq: cleanedFaq,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Question FAQ enregistrée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await saveFaqDoc(cleanedFaq);
+        const nextFaqs = applyLocal();
+        saveSandboxState({ ...loadSandboxState(), faqs: nextFaqs });
+        saveOfflineLiveSnapshot({ faqs: nextFaqs });
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette FAQ.'));
+        return false;
+      }
+    } else {
+      const nextFaqs = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), faqs: nextFaqs });
+    }
+    get().addToast('success', 'Question FAQ enregistrée.');
+    return true;
+  },
+
+  adminToggleFaqActive: async (faqId) => {
+    const target = get().faqs.find((f) => f.id === faqId);
+    if (!target) return false;
+    return get().adminSaveFaq({ ...target, active: !target.active });
+  },
+
+  adminDeleteFaq: async (faqId) => {
+    const state = get();
+    const applyLocal = () => {
+      const nextFaqs = state.faqs.filter((f) => f.id !== faqId);
+      liveFaqsHydrated = true;
+      set({ faqs: nextFaqs });
+      return nextFaqs;
+    };
+    const queueOffline = () => {
+      const nextFaqs = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), faqs: nextFaqs });
+      saveOfflineLiveSnapshot({ faqs: nextFaqs });
+      enqueueOfflineAdminAction({
+        id: `adm_faq_del_${faqId}`,
+        kind: 'delete_faq',
+        targetId: faqId,
+        faqId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Question FAQ supprimée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await deleteFaqDoc(faqId);
+        const nextFaqs = applyLocal();
+        saveSandboxState({ ...loadSandboxState(), faqs: nextFaqs });
+        saveOfflineLiveSnapshot({ faqs: nextFaqs });
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible de supprimer cette FAQ.'));
+        return false;
+      }
+    } else {
+      const nextFaqs = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), faqs: nextFaqs });
+    }
+    get().addToast('info', 'Question FAQ supprimée.');
+    return true;
+  },
+
+  adminSeedDefaultFaqs: async () => {
+    const state = get();
+    if (state.isDemoMode || isBrowserOffline()) {
+      const existingIds = new Set(state.faqs.map((f) => f.id));
+      const merged = [...state.faqs, ...SEED_FAQS.filter((f) => !existingIds.has(f.id))];
+      liveFaqsHydrated = true;
+      set({ faqs: merged });
+      saveSandboxState({ ...loadSandboxState(), faqs: merged });
+      saveOfflineLiveSnapshot({ faqs: merged });
+      get().addToast('success', 'FAQ parents par défaut chargées.');
+      return true;
+    }
+    try {
+      const seeded = await seedInitialFaqsIfEmpty(SEED_FAQS, { force: true });
+      if (seeded) {
+        get().addToast('success', 'Questions fréquentes par défaut ajoutées.');
+      } else {
+        get().addToast('info', 'Les questions par défaut sont déjà présentes.');
+      }
+      return true;
+    } catch (error) {
+      get().addToast('error', formatActionError(error, 'Impossible de charger les FAQ par défaut.'));
+      return false;
+    }
+  },
+
   adminSaveSettings: async (settings) => {
     const state = get();
     const updated = { ...settings, updatedAt: new Date().toISOString() };
@@ -2888,7 +3086,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         SEED_SETTINGS,
         SEED_CATEGORIES,
         SEED_SCHOOL_LEVELS,
-        { forceMissing: true }
+        { forceMissing: true },
+        SEED_FAQS
       );
       if (seeded) {
         get().addToast('success', 'Catalogue, catégories et classes initialisés dans Firestore !');

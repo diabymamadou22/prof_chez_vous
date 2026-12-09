@@ -323,9 +323,11 @@ import {
   sortByCreatedAsc,
   sortByCreatedDesc,
   sortCertificatesDesc,
+  sortFaqs,
   sortSessionsAsc,
   sortUsersDesc,
 } from './businessRules';
+import type { FaqItem } from '../types/domain';
 
 test('deterministic sorters guarantee identical ordering across devices', () => {
   const dated = [
@@ -383,6 +385,44 @@ test('deterministic sorters guarantee identical ordering across devices', () => 
   assert.deepEqual(
     sortSessionsAsc(sessions).map((s) => s.id),
     ['s1', 's2', 's3']
+  );
+
+  const faqs: FaqItem[] = [
+    {
+      id: 'f2',
+      question: 'Q2',
+      answer: 'A2',
+      order: 2,
+      active: false,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+    },
+    {
+      id: 'f1',
+      question: 'Q1',
+      answer: 'A1',
+      order: 1,
+      active: true,
+      createdAt: '2026-12-02T10:00:00.000Z',
+      updatedAt: '2026-12-02T10:00:00.000Z',
+    },
+    {
+      id: 'f3',
+      question: 'Q3',
+      answer: 'A3',
+      order: 2,
+      active: true,
+      createdAt: '2026-12-03T10:00:00.000Z',
+      updatedAt: '2026-12-03T10:00:00.000Z',
+    },
+  ];
+  assert.deepEqual(
+    sortFaqs(faqs, false).map((f) => f.id),
+    ['f1', 'f2', 'f3']
+  );
+  assert.deepEqual(
+    sortFaqs(faqs, true).map((f) => f.id),
+    ['f1', 'f3']
   );
 });
 

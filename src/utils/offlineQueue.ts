@@ -7,6 +7,7 @@ import type {
   Course,
   Enrollment,
   EnrollmentStatus,
+  FaqItem,
   SchoolLevel,
   SiteSettings,
   TeacherApplication,
@@ -33,6 +34,7 @@ export interface OfflineLiveSnapshot {
   courses?: Course[];
   categories?: Category[];
   schoolLevels?: SchoolLevel[];
+  faqs?: FaqItem[];
   settings?: SiteSettings;
   savedAt: string;
 }
@@ -180,6 +182,8 @@ export type OfflineAdminAction =
       createdAt: string;
     }
   | { id: string; kind: 'delete_child'; targetId: string; childId: string; createdAt: string }
+  | { id: string; kind: 'save_faq'; targetId: string; faq: FaqItem; createdAt: string }
+  | { id: string; kind: 'delete_faq'; targetId: string; faqId: string; createdAt: string }
   | { id: string; kind: 'save_settings'; targetId: 'site'; settings: SiteSettings; createdAt: string };
 
 export interface StorageLike {
@@ -219,6 +223,7 @@ export function loadOfflineLiveSnapshot(storage?: StorageLike): OfflineLiveSnaps
       courses: Array.isArray(parsed.courses) ? parsed.courses : undefined,
       categories: Array.isArray(parsed.categories) ? parsed.categories : undefined,
       schoolLevels: Array.isArray(parsed.schoolLevels) ? parsed.schoolLevels : undefined,
+      faqs: Array.isArray(parsed.faqs) ? parsed.faqs : undefined,
       settings: parsed.settings,
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
     };
@@ -248,6 +253,7 @@ export function saveOfflineLiveSnapshot(
       courses: patch.courses ?? prev?.courses,
       categories: patch.categories ?? prev?.categories,
       schoolLevels: patch.schoolLevels ?? prev?.schoolLevels,
+      faqs: patch.faqs ?? prev?.faqs,
       settings: patch.settings ?? prev?.settings,
       savedAt: new Date().toISOString(),
     };
@@ -276,6 +282,7 @@ export function clearOfflineLivePrivateData(storage?: StorageLike): void {
       courses: prev.courses,
       categories: prev.categories,
       schoolLevels: prev.schoolLevels,
+      faqs: prev.faqs,
       settings: prev.settings,
       savedAt: new Date().toISOString(),
     };
@@ -496,6 +503,7 @@ export function enqueueOfflineAdminAction(
       if (k.endsWith('_teacher_app')) return 'teacher_app';
       if (k.endsWith('_user')) return 'user';
       if (k.endsWith('_child')) return 'child';
+      if (k.endsWith('_faq')) return 'faq';
       return k;
     };
     if (entityGroup(item.kind) !== entityGroup(action.kind)) return true;

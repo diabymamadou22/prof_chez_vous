@@ -6,6 +6,7 @@ import { useAppStore } from '../store/useAppStore';
 import { formatCurrency } from '../utils/businessRules';
 import { SafeImage } from '../components/ui/SafeImage';
 import { CourseSelectionBar } from '../components/ui/CourseSelectionBar';
+import { FaqSection } from '../components/ui/FaqSection';
 import {
   MotionCardItem,
   MotionCounter,
@@ -231,6 +232,7 @@ export function HomePage() {
           </Link>
         </div>
       )}
+      <FaqSection />
       <CourseSelectionBar />
     </MotionPage>
   );

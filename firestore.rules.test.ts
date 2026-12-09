@@ -56,3 +56,14 @@ test('firestore.rules enforces strict role immutability once a user is registere
   // Ensure role is not in any affectedKeys().hasOnly list inside /users/{userId}
   assert.ok(!/hasOnly\([^)]*'role'/.test(updateBlock));
 });
+
+test('firestore.rules enforces public read and admin-only validated writes on /settings', () => {
+  const settingsBlockMatch = rules.match(/match \/settings\/\{settingId\} \{([\s\S]*?)\n    \}/);
+  assert.ok(settingsBlockMatch, 'Missing match /settings/{settingId} block');
+  const settingsBlock = settingsBlockMatch[1];
+  assert.ok(settingsBlock.includes('allow get: if isValidId(settingId);'));
+  assert.ok(settingsBlock.includes('allow list: if true;'));
+  assert.ok(settingsBlock.includes('isValidSiteSettings(incoming())'));
+  assert.ok(settingsBlock.includes('allow create, update: if isAdmin()'));
+  assert.ok(settingsBlock.includes('allow delete: if isAdmin()'));
+});

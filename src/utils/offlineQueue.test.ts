@@ -374,5 +374,38 @@ test('offlineAdminActionQueue merges enrollment updates, supersedes deleted cour
   assert.equal(getTotalOfflinePendingCount(mem), 2);
   removeOfflineAdminAction('adm_c3', mem);
   assert.equal(getTotalOfflinePendingCount(mem), 1);
+
+  enqueueOfflineAdminAction(
+    {
+      id: 'adm_faq_1',
+      kind: 'save_faq',
+      targetId: 'faq_1',
+      faq: {
+        id: 'faq_1',
+        question: 'Comment payer ?',
+        answer: 'Pas de paiement en ligne.',
+        category: 'Tarifs',
+        order: 1,
+        active: true,
+        createdAt: '2026-12-09T08:06:00.000Z',
+        updatedAt: '2026-12-09T08:06:00.000Z',
+      },
+      createdAt: '2026-12-09T08:06:00.000Z',
+    },
+    mem
+  );
+  enqueueOfflineAdminAction(
+    {
+      id: 'adm_faq_del_1',
+      kind: 'delete_faq',
+      targetId: 'faq_1',
+      faqId: 'faq_1',
+      createdAt: '2026-12-09T08:07:00.000Z',
+    },
+    mem
+  );
+  const afterFaqDel = loadOfflineAdminActionQueue(mem);
+  assert.equal(afterFaqDel.length, 2);
+  assert.equal(afterFaqDel[1].kind, 'delete_faq');
 });
 

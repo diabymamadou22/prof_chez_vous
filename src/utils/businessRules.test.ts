@@ -319,3 +319,71 @@ test('computeSelectedCoursesSummary totals multiple selected courses and applies
   assert.equal(empty.grandTotal, 0);
 });
 
+import {
+  sortByCreatedAsc,
+  sortByCreatedDesc,
+  sortCertificatesDesc,
+  sortSessionsAsc,
+  sortUsersDesc,
+} from './businessRules';
+
+test('deterministic sorters guarantee identical ordering across devices', () => {
+  const dated = [
+    { id: 'b_item', createdAt: '2026-12-02T10:00:00.000Z' },
+    { id: 'a_item', createdAt: '2026-12-02T10:00:00.000Z' },
+    { id: 'newest', createdAt: '2026-12-05T10:00:00.000Z' },
+    { id: 'oldest', createdAt: '2026-12-01T10:00:00.000Z' },
+  ];
+  assert.deepEqual(
+    sortByCreatedDesc(dated).map((i) => i.id),
+    ['newest', 'a_item', 'b_item', 'oldest']
+  );
+  assert.deepEqual(
+    sortByCreatedAsc(dated).map((i) => i.id),
+    ['oldest', 'a_item', 'b_item', 'newest']
+  );
+
+  const users = [
+    {
+      uid: 'u_2',
+      email: 'b@x.com',
+      displayName: 'B',
+      role: 'parent' as const,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+    },
+    {
+      uid: 'u_1',
+      email: 'a@x.com',
+      displayName: 'A',
+      role: 'parent' as const,
+      createdAt: '2026-12-03T10:00:00.000Z',
+      updatedAt: '2026-12-03T10:00:00.000Z',
+    },
+  ];
+  assert.deepEqual(
+    sortUsersDesc(users).map((u) => u.uid),
+    ['u_1', 'u_2']
+  );
+
+  const certs = [
+    { certificateNumber: 'SCV-2026-000001', createdAt: '2026-12-01T10:00:00.000Z' },
+    { certificateNumber: 'SCV-2026-000002', createdAt: '2026-12-04T10:00:00.000Z' },
+  ];
+  assert.deepEqual(
+    sortCertificatesDesc(certs).map((c) => c.certificateNumber),
+    ['SCV-2026-000002', 'SCV-2026-000001']
+  );
+
+  const sessions = [
+    { id: 's3', sessionNumber: 3, createdAt: '2026-12-01T10:00:00.000Z' },
+    { id: 's1', sessionNumber: 1, createdAt: '2026-12-03T10:00:00.000Z' },
+    { id: 's2', sessionNumber: 2, createdAt: '2026-12-02T10:00:00.000Z' },
+  ];
+  assert.deepEqual(
+    sortSessionsAsc(sessions).map((s) => s.id),
+    ['s1', 's2', 's3']
+  );
+});
+
+

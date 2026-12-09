@@ -239,9 +239,9 @@ export function ParentDashboardPage() {
                     <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                       <motion.div
                         className="h-full w-full bg-[#1E3A8A] origin-left"
-                        initial={{ scaleX: 0 }}
+                        initial={false}
                         animate={{ scaleX: Math.max(0, Math.min(1, enr.progressPercent / 100)) }}
-                        transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+                        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                       />
                     </div>
                   </div>

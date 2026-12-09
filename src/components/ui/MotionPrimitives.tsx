@@ -149,7 +149,7 @@ export function MotionScrollRibbon() {
 }
 
 /**
- * Smooth unclip reveal for display headings.
+ * Display heading container (renders immediately without page-load entrance transition).
  */
 export function MotionSplitHeading({
   children,
@@ -158,22 +158,11 @@ export function MotionSplitHeading({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <div className="overflow-hidden">
-      <motion.div
-        initial={{ opacity: 0, y: '45%' }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.48, ease: EASE_PRO }}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    </div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 /**
- * Page layout container. Route-level enter/exit transitions are orchestrated in App.tsx.
+ * Page layout container.
  */
 export function MotionPage({
   children,
@@ -186,7 +175,7 @@ export function MotionPage({
 }
 
 /**
- * Orchestrated staggered entrance for grids and lists.
+ * Grid/list container (renders immediately without page-load stagger transition).
  */
 export function MotionStaggerList({
   children,
@@ -195,24 +184,7 @@ export function MotionStaggerList({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <motion.div
-      initial="hidden"
-      animate="visible"
-      variants={{
-        hidden: {},
-        visible: {
-          transition: {
-            staggerChildren: 0.06,
-            delayChildren: 0.04,
-          },
-        },
-      }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 /**
@@ -264,7 +236,6 @@ export function MotionCardItem({
   return (
     <motion.article
       ref={cardRef}
-      layout
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       style={
@@ -276,16 +247,6 @@ export function MotionCardItem({
             }
           : undefined
       }
-      variants={{
-        hidden: { opacity: 0, y: 24, scale: 0.955, filter: 'blur(4px)' },
-        visible: {
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          filter: 'blur(0px)',
-          transition: { duration: 0.45, ease: EASE_PRO },
-        },
-      }}
       whileHover={hoverLift ? { y: -7, transition: SPRING_CARD } : undefined}
       whileTap={hoverLift ? { scale: 0.985 } : undefined}
       className={`relative ${className}`}
@@ -329,13 +290,17 @@ export function MotionCounter({
   className?: string;
 }) {
   const [display, setDisplay] = useState(value);
-  const prevRef = useRef(0);
+  const prevRef = useRef(value);
 
   useEffect(() => {
     const startVal = prevRef.current;
+    if (startVal === value) {
+      setDisplay(value);
+      return;
+    }
     prevRef.current = value;
     const controls = animate(startVal, value, {
-      duration: 0.68,
+      duration: 0.45,
       ease: EASE_PRO,
       onUpdate: (latest) => setDisplay(Math.round(latest)),
     });

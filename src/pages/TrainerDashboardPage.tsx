@@ -124,12 +124,7 @@ export function TrainerDashboardPage() {
 
       {/* KPI Summary Cards (2x2 Mobile, 4 cols Desktop) */}
       <section aria-label="Indicateurs de performance formateur" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, ease: EASE_PRO }}
-          className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2"
-        >
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500">
               Élèves suivis
@@ -146,14 +141,9 @@ export function TrainerDashboardPage() {
               {assignedEnrollments.length} dossier(s) assigné(s)
             </p>
           </div>
-        </motion.div>
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, delay: 0.04, ease: EASE_PRO }}
-          className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2"
-        >
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500">
               Formations actives
@@ -170,14 +160,9 @@ export function TrainerDashboardPage() {
               {metrics.completedTrainings} terminée(s)
             </p>
           </div>
-        </motion.div>
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, delay: 0.08, ease: EASE_PRO }}
-          className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2"
-        >
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500">
               Séances validées
@@ -195,14 +180,9 @@ export function TrainerDashboardPage() {
               Séances cumulées
             </p>
           </div>
-        </motion.div>
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, delay: 0.12, ease: EASE_PRO }}
-          className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2"
-        >
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500">
               Progression moy.
@@ -218,13 +198,13 @@ export function TrainerDashboardPage() {
             <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
               <motion.div
                 className="h-full w-full bg-[#1E3A8A] origin-left"
-                initial={{ scaleX: 0 }}
+                initial={false}
                 animate={{ scaleX: Math.max(0, Math.min(1, metrics.averageProgress / 100)) }}
-                transition={{ duration: 0.5, ease: EASE_PRO }}
+                transition={{ duration: 0.4, ease: EASE_PRO }}
               />
             </div>
           </div>
-        </motion.div>
+        </div>
       </section>
 
       {/* Filter Tabs */}

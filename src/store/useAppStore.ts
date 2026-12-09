@@ -43,6 +43,7 @@ import {
   updateSessionDoc,
   updateTeacherApplicationDoc,
   updateTeacherApplicationStatusDoc,
+  updateLeadEnrollmentsContactDoc,
   updateUserDoc,
   upsertUserProfile,
 } from '../services/firestoreApi';
@@ -88,12 +89,23 @@ import {
   isValidPhoneNumber,
 } from '../utils/businessRules';
 import {
+  clearOfflineLivePrivateData,
+  enqueueOfflineAdminAction,
   enqueueOfflineEnrollment,
   enqueueOfflineTeacherApplication,
+  enqueueOfflineTrainerAction,
+  getTotalOfflinePendingCount,
+  loadOfflineAdminActionQueue,
+  loadOfflineLiveSnapshot,
   loadOfflineQueue,
   loadOfflineTeacherQueue,
+  loadOfflineTrainerActionQueue,
+  removeOfflineAdminAction,
   removeOfflineQueueItem,
   removeOfflineTeacherQueueItem,
+  removeOfflineTrainerAction,
+  saveOfflineLiveSnapshot,
+  type OfflineAdminAction,
 } from '../utils/offlineQueue';
 
 export interface ToastItem {
@@ -118,14 +130,13 @@ interface SandboxState {
 }
 
 const SANDBOX_STORAGE_KEY = 'savoirchezvous_sandbox_v2';
-const DEMO_ROLE_KEY = 'savoirchezvous_demo_role_v1';
+const LEGACY_DEMO_ROLE_KEY = 'savoirchezvous_demo_role_v1';
 
-function hasSavedDemoRole(): boolean {
-  if (typeof window === 'undefined') return false;
+if (typeof window !== 'undefined') {
   try {
-    return Boolean(window.localStorage.getItem(DEMO_ROLE_KEY));
+    window.localStorage.removeItem(LEGACY_DEMO_ROLE_KEY);
   } catch {
-    return false;
+    // ignore storage errors
   }
 }
 
@@ -194,8 +205,13 @@ function isTransientNetworkError(error: unknown): boolean {
     msg.includes('unavailable') ||
     msg.includes('client is offline') ||
     msg.includes('could not reach') ||
-    msg.includes('network')
+    msg.includes('network') ||
+    msg.includes('failed to fetch')
   );
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && !navigator.onLine;
 }
 
 function formatActionError(error: unknown, fallback: string): string {
@@ -205,33 +221,15 @@ function formatActionError(error: unknown, fallback: string): string {
     return `${fallback} Vérifiez que vous êtes connecté avec un compte autorisé et que les champs respectent les longueurs requises.`;
   }
   if (isTransientNetworkError(error)) {
-    return 'Connexion instable ou hors ligne. Réessayez dès que le réseau est rétabli.';
+    return 'Connexion instable ou hors ligne. Vos modifications seront synchronisées automatiquement.';
   }
   return error.message || fallback;
-}
-
-async function apiFetch<T>(url: string, options: RequestInit = {}, token?: string | null): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) || {}),
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  const res = await fetch(url, { ...options, headers });
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) {
-    throw new Error(data.error || `Erreur serveur (${res.status})`);
-  }
-  return data;
 }
 
 interface AppStore {
   authReady: boolean;
   isLiveFirebase: boolean;
   isDemoMode: boolean;
-  adminToken: string | null;
-  adminUsername: string | null;
   claimedTrainerId: string | null;
   user: AppUser | null;
   registeredUsers: AppUser[];
@@ -258,8 +256,6 @@ interface AppStore {
   setDraftCourseIds: (courseIds: string[]) => void;
   clearDraftCourseIds: () => void;
 
-  loginAdminWithCredentials: (username: string, login: string) => Promise<boolean>;
-  adminUpdateCredentials: (params: { newUsername?: string; newLogin?: string }) => Promise<boolean>;
   loginWithGoogle: () => Promise<boolean>;
   loginWithEmail: (email: string, password: string) => Promise<boolean>;
   registerWithEmail: (params: {
@@ -268,7 +264,6 @@ interface AppStore {
     displayName: string;
     phone: string;
   }) => Promise<boolean>;
-  enterDemoMode: (role: UserRole) => void;
   logout: () => Promise<void>;
 
   createMultiEnrollmentFlow: (input: {
@@ -284,20 +279,6 @@ interface AppStore {
     paymentMethod?: PaymentMethod;
     asClientLead?: boolean;
   }) => Promise<Enrollment[] | null>;
-
-  createEnrollmentFlow: (input: {
-    firstName: string;
-    lastName: string;
-    birthDate?: string;
-    schoolLevel: string;
-    course: Course;
-    address: string;
-    preferredSchedule: string;
-    phone: string;
-    contactEmail?: string;
-    paymentMethod?: PaymentMethod;
-    asClientLead?: boolean;
-  }) => Promise<Enrollment | null>;
 
   submitTeacherApplication: (input: {
     fullName: string;
@@ -341,7 +322,6 @@ interface AppStore {
   adminDeleteCategory: (categoryId: string) => Promise<boolean>;
   adminSaveSchoolLevel: (level: SchoolLevel) => Promise<boolean>;
   adminDeleteSchoolLevel: (levelId: string) => Promise<boolean>;
-  adminUpdateUserRole: (uid: string, role: UserRole) => Promise<boolean>;
   adminUpdateUser: (
     uid: string,
     updates: Partial<Pick<AppUser, 'displayName' | 'email' | 'phone' | 'address'>>
@@ -369,47 +349,159 @@ interface AppStore {
 }
 
 const initialSandbox = loadSandboxState();
-const initialDemoMode = hasSavedDemoRole();
+const initialLiveSnapshot = loadOfflineLiveSnapshot();
 let isSyncingOffline = false;
 let liveCoursesHydrated = false;
 let liveCategoriesHydrated = false;
 let liveLevelsHydrated = false;
 let firestoreBootstrapped = false;
 let autoSeedAttempted = false;
+let activeInitCleanup: (() => void) | null = null;
+
+async function executeOfflineAdminAction(action: OfflineAdminAction): Promise<void> {
+  switch (action.kind) {
+    case 'save_course':
+      await saveCourseDoc(action.course);
+      return;
+    case 'delete_course':
+      await deleteCourseDoc(action.courseId);
+      return;
+    case 'save_category':
+      await saveCategoryDoc(action.category);
+      return;
+    case 'delete_category':
+      await deleteCategoryDoc(action.categoryId);
+      return;
+    case 'save_school_level':
+      await saveSchoolLevelDoc(action.level);
+      return;
+    case 'delete_school_level':
+      await deleteSchoolLevelDoc(action.levelId);
+      return;
+    case 'save_trainer':
+      await saveTrainerDoc(action.trainer);
+      return;
+    case 'delete_trainer':
+      await deleteTrainerDoc(action.trainerId);
+      return;
+    case 'update_enrollment':
+      if (action.autoCert) {
+        await createCertificateDoc(action.autoCert);
+      }
+      await updateEnrollmentDoc(action.enrollmentId, action.updates);
+      if (action.notification) {
+        try {
+          await createNotificationDoc(action.notification);
+        } catch {
+          // non-blocking
+        }
+      }
+      return;
+    case 'delete_enrollment':
+      await deleteEnrollmentDoc(action.enrollmentId);
+      await Promise.allSettled(action.linkedSessionIds.map((id) => deleteSessionDoc(id)));
+      return;
+    case 'update_session':
+      await updateSessionDoc(action.sessionId, action.updates);
+      return;
+    case 'delete_session':
+      await deleteSessionDoc(action.sessionId);
+      return;
+    case 'update_certificate':
+      await updateCertificateDoc(action.certNumber, action.updates);
+      return;
+    case 'delete_certificate':
+      await deleteCertificateDoc(action.certNumber);
+      await Promise.allSettled(
+        action.linkedEnrollmentIds.map((id) => updateEnrollmentDoc(id, { certificateNumber: '' }))
+      );
+      return;
+    case 'accept_teacher_app':
+      await updateTeacherApplicationStatusDoc(action.appId, 'acceptee');
+      await saveTrainerDoc(action.trainer);
+      return;
+    case 'reject_teacher_app':
+      await updateTeacherApplicationStatusDoc(action.appId, 'refusee');
+      return;
+    case 'update_teacher_app':
+      await updateTeacherApplicationDoc(action.appId, action.updates);
+      return;
+    case 'delete_teacher_app':
+      await deleteTeacherApplicationDoc(action.appId);
+      return;
+    case 'update_user':
+      if (action.uid.startsWith('inscrit_')) {
+        await updateLeadEnrollmentsContactDoc(action.uid, action.updates);
+      } else {
+        await updateUserDoc(action.uid, action.updates);
+      }
+      return;
+    case 'delete_user':
+      if (!action.uid.startsWith('inscrit_')) {
+        await deleteUserDoc(action.uid);
+      }
+      return;
+    case 'update_child':
+      await updateChildDoc(action.childId, action.updates);
+      return;
+    case 'delete_child':
+      await deleteChildDoc(action.childId);
+      return;
+    case 'save_settings':
+      await saveSiteSettingsDoc(action.settings);
+      return;
+  }
+}
 
 export const useAppStore = create<AppStore>((set, get) => ({
   authReady: false,
   isLiveFirebase: false,
-  isDemoMode: initialDemoMode,
-  adminToken: null,
-  adminUsername: null,
+  isDemoMode: false,
   claimedTrainerId: null,
-  user: null,
-  registeredUsers: initialDemoMode ? initialSandbox.registeredUsers : [],
-  categories: initialSandbox.categories,
-  schoolLevels: initialSandbox.schoolLevels,
-  courses: initialSandbox.courses,
-  children: initialDemoMode ? initialSandbox.children : [],
-  trainers: initialDemoMode ? initialSandbox.trainers : [],
-  teacherApplications: initialDemoMode ? initialSandbox.teacherApplications : [],
-  enrollments: initialDemoMode ? initialSandbox.enrollments : [],
-  sessions: initialDemoMode ? initialSandbox.sessions : [],
-  certificates: initialDemoMode ? initialSandbox.certificates : [],
-  notifications: initialDemoMode ? initialSandbox.notifications : [],
-  settings: initialSandbox.settings,
+  user: initialLiveSnapshot?.user ?? null,
+  registeredUsers: initialLiveSnapshot?.registeredUsers ?? [],
+  categories:
+    initialLiveSnapshot?.categories?.length
+      ? initialLiveSnapshot.categories
+      : initialSandbox.categories,
+  schoolLevels:
+    initialLiveSnapshot?.schoolLevels?.length
+      ? initialLiveSnapshot.schoolLevels
+      : initialSandbox.schoolLevels,
+  courses:
+    initialLiveSnapshot?.courses?.length
+      ? initialLiveSnapshot.courses
+      : initialSandbox.courses,
+  children: initialLiveSnapshot?.children ?? [],
+  trainers: initialLiveSnapshot?.trainers ?? [],
+  teacherApplications: initialLiveSnapshot?.teacherApplications ?? [],
+  enrollments: initialLiveSnapshot?.enrollments ?? [],
+  sessions: initialLiveSnapshot?.sessions ?? [],
+  certificates: initialLiveSnapshot?.certificates ?? [],
+  notifications: initialLiveSnapshot?.notifications ?? [],
+  settings: initialLiveSnapshot?.settings ?? initialSandbox.settings,
   draftCourseIds: [],
   toasts: [],
-  pendingSyncCount: loadOfflineQueue().length + loadOfflineTeacherQueue().length,
+  pendingSyncCount: getTotalOfflinePendingCount(),
 
   syncOfflineQueue: async () => {
     if (isSyncingOffline) return 0;
     const state = get();
     if (state.isDemoMode) return 0;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return 0;
+    if (isBrowserOffline()) return 0;
 
     const queue = loadOfflineQueue();
     const teacherQueue = loadOfflineTeacherQueue();
-    if (queue.length === 0 && teacherQueue.length === 0) return 0;
+    const trainerQueue = loadOfflineTrainerActionQueue();
+    const adminQueue = loadOfflineAdminActionQueue();
+    if (
+      queue.length === 0 &&
+      teacherQueue.length === 0 &&
+      trainerQueue.length === 0 &&
+      adminQueue.length === 0
+    ) {
+      return 0;
+    }
 
     isSyncingOffline = true;
     try {
@@ -443,7 +535,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
           if (isTransientNetworkError(error)) {
             break;
           }
-          // Drop malformed legacy queue entry to avoid permanent deadlock
           removeOfflineQueueItem(item.id);
         }
       }
@@ -461,10 +552,58 @@ export const useAppStore = create<AppStore>((set, get) => ({
         }
       }
 
-      const remaining = loadOfflineQueue().length + loadOfflineTeacherQueue().length;
+      if (activeUid) {
+        for (const trAction of trainerQueue) {
+          try {
+            if (trAction.kind === 'mark_session') {
+              await createSessionDoc(trAction.session);
+              await updateEnrollmentDoc(trAction.enrollmentId, trAction.enrollmentUpdates);
+              try {
+                await createNotificationDoc(trAction.notification);
+              } catch {
+                // non-blocking
+              }
+            } else if (trAction.kind === 'update_progress') {
+              await updateEnrollmentDoc(trAction.enrollmentId, trAction.enrollmentUpdates);
+            } else if (trAction.kind === 'complete_training') {
+              await createCertificateDoc(trAction.certificate);
+              await updateEnrollmentDoc(trAction.enrollmentId, trAction.enrollmentUpdates);
+              try {
+                await createNotificationDoc(trAction.notification);
+              } catch {
+                // non-blocking
+              }
+            }
+            removeOfflineTrainerAction(trAction.id);
+            synced += 1;
+          } catch (error) {
+            if (isTransientNetworkError(error)) {
+              break;
+            }
+            removeOfflineTrainerAction(trAction.id);
+          }
+        }
+
+        if (state.user?.role === 'admin') {
+          for (const admAction of adminQueue) {
+            try {
+              await executeOfflineAdminAction(admAction);
+              removeOfflineAdminAction(admAction.id);
+              synced += 1;
+            } catch (error) {
+              if (isTransientNetworkError(error)) {
+                break;
+              }
+              removeOfflineAdminAction(admAction.id);
+            }
+          }
+        }
+      }
+
+      const remaining = getTotalOfflinePendingCount();
       set({ pendingSyncCount: remaining });
       if (synced > 0) {
-        get().addToast('success', `${synced} demande(s) hors ligne synchronisée(s).`);
+        get().addToast('success', `${synced} modification(s) hors ligne synchronisée(s).`);
       }
       return synced;
     } finally {
@@ -504,6 +643,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   init: () => {
+    if (activeInitCleanup) {
+      activeInitCleanup();
+      activeInitCleanup = null;
+    }
+
     let roleUnsubs: (() => void)[] = [];
 
     let pendingCourses: Course[] | null = null;
@@ -511,17 +655,22 @@ export const useAppStore = create<AppStore>((set, get) => ({
     let pendingLevels: SchoolLevel[] | null = null;
 
     const unsubCourses = subscribePublicCourses(
-      (liveCourses) => {
+      (liveCourses, meta) => {
         pendingCourses = liveCourses;
+        if (!meta.fromCache) {
+          set({ isLiveFirebase: true });
+        }
         if (liveCourses.length > 0) {
           liveCoursesHydrated = true;
           firestoreBootstrapped = true;
         }
-        const st = get();
-        if (st.isDemoMode || st.adminToken) return;
-        if (liveCourses.length > 0 || liveCoursesHydrated || firestoreBootstrapped) {
+        if (get().isDemoMode) return;
+        const authoritative = !meta.fromCache || liveCourses.length > 0;
+        if (authoritative && (liveCourses.length > 0 || liveCoursesHydrated || firestoreBootstrapped)) {
+          liveCoursesHydrated = true;
           set({ courses: liveCourses });
           saveSandboxState({ ...loadSandboxState(), courses: liveCourses });
+          saveOfflineLiveSnapshot({ courses: liveCourses });
         }
       },
       () => {
@@ -530,17 +679,22 @@ export const useAppStore = create<AppStore>((set, get) => ({
     );
 
     const unsubCategories = subscribeCategories(
-      (liveCategories) => {
+      (liveCategories, meta) => {
         pendingCategories = liveCategories;
+        if (!meta.fromCache) {
+          set({ isLiveFirebase: true });
+        }
         if (liveCategories.length > 0) {
           liveCategoriesHydrated = true;
           firestoreBootstrapped = true;
         }
-        const st = get();
-        if (st.isDemoMode || st.adminToken) return;
-        if (liveCategories.length > 0 || liveCategoriesHydrated || firestoreBootstrapped) {
+        if (get().isDemoMode) return;
+        const authoritative = !meta.fromCache || liveCategories.length > 0;
+        if (authoritative && (liveCategories.length > 0 || liveCategoriesHydrated || firestoreBootstrapped)) {
+          liveCategoriesHydrated = true;
           set({ categories: liveCategories });
           saveSandboxState({ ...loadSandboxState(), categories: liveCategories });
+          saveOfflineLiveSnapshot({ categories: liveCategories });
         }
       },
       () => {
@@ -549,17 +703,22 @@ export const useAppStore = create<AppStore>((set, get) => ({
     );
 
     const unsubLevels = subscribeSchoolLevels(
-      (liveLevels) => {
+      (liveLevels, meta) => {
         pendingLevels = liveLevels;
+        if (!meta.fromCache) {
+          set({ isLiveFirebase: true });
+        }
         if (liveLevels.length > 0) {
           liveLevelsHydrated = true;
           firestoreBootstrapped = true;
         }
-        const st = get();
-        if (st.isDemoMode || st.adminToken) return;
-        if (liveLevels.length > 0 || liveLevelsHydrated || firestoreBootstrapped) {
+        if (get().isDemoMode) return;
+        const authoritative = !meta.fromCache || liveLevels.length > 0;
+        if (authoritative && (liveLevels.length > 0 || liveLevelsHydrated || firestoreBootstrapped)) {
+          liveLevelsHydrated = true;
           set({ schoolLevels: liveLevels });
           saveSandboxState({ ...loadSandboxState(), schoolLevels: liveLevels });
+          saveOfflineLiveSnapshot({ schoolLevels: liveLevels });
         }
       },
       () => {
@@ -567,12 +726,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
     );
 
-    const unsubSettings = subscribeSiteSettings((liveSettings) => {
+    const unsubSettings = subscribeSiteSettings((liveSettings, meta) => {
+      if (!meta.fromCache) {
+        set({ isLiveFirebase: true });
+      }
       if (liveSettings) {
         firestoreBootstrapped = true;
       }
-      const st = get();
-      if (st.isDemoMode || st.adminToken || !liveSettings) return;
+      if (get().isDemoMode || !liveSettings) return;
       set((s) => {
         const merged = { ...s.settings, ...liveSettings };
         const nextCourses = pendingCourses ?? s.courses;
@@ -580,6 +741,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const nextLevels = pendingLevels ?? s.schoolLevels;
         saveSandboxState({
           ...loadSandboxState(),
+          courses: nextCourses,
+          categories: nextCategories,
+          schoolLevels: nextLevels,
+          settings: merged,
+        });
+        saveOfflineLiveSnapshot({
           courses: nextCourses,
           categories: nextCategories,
           schoolLevels: nextLevels,
@@ -597,8 +764,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const handleOnline = () => {
       void get().syncOfflineQueue();
     };
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!isBrowserOffline()) {
+        void get().syncOfflineQueue();
+      }
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener('online', handleOnline);
+      window.addEventListener('focus', handleVisibilityOrFocus);
+      document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     }
 
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
@@ -606,99 +781,156 @@ export const useAppStore = create<AppStore>((set, get) => ({
       roleUnsubs = [];
 
       if (fbUser) {
-        localStorage.removeItem(DEMO_ROLE_KEY);
+        localStorage.removeItem(LEGACY_DEMO_ROLE_KEY);
+        const cachedLive = loadOfflineLiveSnapshot();
+        const fallbackEmail = (fbUser.email || '').toLowerCase();
+        const fallbackRole: UserRole =
+          fallbackEmail === 'diaby607622@gmail.com' ||
+          fallbackEmail === 'diabymamadou3344@gmail.com'
+            ? 'admin'
+            : cachedLive?.user?.uid === fbUser.uid
+              ? cachedLive.user.role
+              : 'parent';
+        const offlineProfile: AppUser =
+          cachedLive?.user?.uid === fbUser.uid
+            ? { ...cachedLive.user, role: fallbackRole }
+            : {
+                uid: fbUser.uid,
+                email: fbUser.email || '',
+                displayName: fbUser.displayName || 'Utilisateur',
+                role: fallbackRole,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              };
+
+        let profile: AppUser;
         try {
-          const profile = await upsertUserProfile({
-            uid: fbUser.uid,
-            email: fbUser.email || '',
-            displayName: fbUser.displayName || 'Utilisateur',
-          });
+          if (isBrowserOffline()) {
+            profile = offlineProfile;
+          } else {
+            profile = await upsertUserProfile({
+              uid: fbUser.uid,
+              email: fbUser.email || '',
+              displayName: fbUser.displayName || 'Utilisateur',
+            });
+          }
+        } catch (error) {
+          if (isTransientNetworkError(error)) {
+            profile = offlineProfile;
+          } else {
+            set({ authReady: true, isLiveFirebase: true, isDemoMode: false });
+            get().addToast(
+              'error',
+              formatActionError(error, 'Impossible de charger votre profil utilisateur.')
+            );
+            return;
+          }
+        }
+
+        saveOfflineLiveSnapshot({ user: profile });
+        set({
+          authReady: true,
+          isLiveFirebase: true,
+          isDemoMode: false,
+          user: profile,
+          ...(cachedLive && cachedLive.user?.uid === fbUser.uid
+            ? {
+                registeredUsers: cachedLive.registeredUsers,
+                children: cachedLive.children,
+                enrollments: cachedLive.enrollments,
+                sessions: cachedLive.sessions,
+                certificates: cachedLive.certificates,
+                notifications: cachedLive.notifications,
+                trainers: cachedLive.trainers,
+                teacherApplications: cachedLive.teacherApplications,
+              }
+            : {}),
+        });
+
+        if (profile.role === 'admin' && !autoSeedAttempted && !isBrowserOffline()) {
+          autoSeedAttempted = true;
+          void seedInitialCoursesIfEmpty(
+            SEED_COURSES,
+            SEED_TRAINERS,
+            SEED_SETTINGS,
+            SEED_CATEGORIES,
+            SEED_SCHOOL_LEVELS
+          ).catch(() => {});
+        }
+
+        roleUnsubs = subscribeRoleCollections(profile, {
+          onChildren: (children) => {
+            if (!get().isDemoMode) {
+              set({ children });
+              saveOfflineLiveSnapshot({ children });
+            }
+          },
+          onEnrollments: (enrollments) => {
+            if (!get().isDemoMode) {
+              set({ enrollments });
+              saveOfflineLiveSnapshot({ enrollments });
+            }
+          },
+          onSessions: (sessions) => {
+            if (!get().isDemoMode) {
+              set({ sessions });
+              saveOfflineLiveSnapshot({ sessions });
+            }
+          },
+          onCertificates: (certificates) => {
+            if (!get().isDemoMode) {
+              set({ certificates });
+              saveOfflineLiveSnapshot({ certificates });
+            }
+          },
+          onNotifications: (notifications) => {
+            if (!get().isDemoMode) {
+              set({ notifications });
+              saveOfflineLiveSnapshot({ notifications });
+            }
+          },
+          onTrainers: (trainers) => {
+            if (!get().isDemoMode) {
+              set({ trainers });
+              saveOfflineLiveSnapshot({ trainers });
+            }
+          },
+          onTeacherApplications: (teacherApplications) => {
+            if (!get().isDemoMode) {
+              set({ teacherApplications });
+              saveOfflineLiveSnapshot({ teacherApplications });
+            }
+          },
+          onUsers: (registeredUsers) => {
+            if (!get().isDemoMode) {
+              set({ registeredUsers });
+              saveOfflineLiveSnapshot({ registeredUsers });
+            }
+          },
+        });
+
+        void get().syncOfflineQueue();
+      } else {
+        const cachedOffline = isBrowserOffline() ? loadOfflineLiveSnapshot() : null;
+        if (cachedOffline?.user) {
           set({
             authReady: true,
             isLiveFirebase: true,
             isDemoMode: false,
-            adminToken: null,
-            adminUsername: null,
-            user: profile,
-          });
-
-          if (profile.role === 'admin' && !autoSeedAttempted) {
-            autoSeedAttempted = true;
-            void seedInitialCoursesIfEmpty(
-              SEED_COURSES,
-              SEED_TRAINERS,
-              SEED_SETTINGS,
-              SEED_CATEGORIES,
-              SEED_SCHOOL_LEVELS
-            ).catch(() => {});
-          }
-
-          roleUnsubs = subscribeRoleCollections(profile, {
-            onChildren: (children) => {
-              if (!get().isDemoMode) set({ children });
-            },
-            onEnrollments: (enrollments) => {
-              if (!get().isDemoMode) set({ enrollments });
-            },
-            onSessions: (sessions) => {
-              if (!get().isDemoMode) set({ sessions });
-            },
-            onCertificates: (certificates) => {
-              if (!get().isDemoMode) set({ certificates });
-            },
-            onNotifications: (notifications) => {
-              if (!get().isDemoMode) set({ notifications });
-            },
-            onTrainers: (trainers) => {
-              if (!get().isDemoMode) set({ trainers });
-            },
-            onTeacherApplications: (teacherApplications) => {
-              if (!get().isDemoMode) set({ teacherApplications });
-            },
-            onUsers: (registeredUsers) => {
-              if (!get().isDemoMode) set({ registeredUsers });
-            },
-          });
-
-          void get().syncOfflineQueue();
-        } catch (error) {
-          set({ authReady: true, isLiveFirebase: true, isDemoMode: false });
-          get().addToast(
-            'error',
-            formatActionError(error, 'Impossible de charger votre profil utilisateur.')
-          );
-        }
-      } else {
-        if (get().adminToken) {
-          set({ authReady: true });
-          return;
-        }
-        const savedDemoRole = localStorage.getItem(DEMO_ROLE_KEY) as UserRole | null;
-        if (savedDemoRole && SEED_DEMO_USERS[savedDemoRole]) {
-          const sandbox = loadSandboxState();
-          set({
-            authReady: true,
-            isLiveFirebase: false,
-            isDemoMode: true,
-            user: SEED_DEMO_USERS[savedDemoRole],
-            registeredUsers: sandbox.registeredUsers,
-            categories: sandbox.categories,
-            schoolLevels: sandbox.schoolLevels,
-            children: sandbox.children,
-            courses: sandbox.courses,
-            trainers: sandbox.trainers,
-            teacherApplications: sandbox.teacherApplications,
-            enrollments: sandbox.enrollments,
-            sessions: sandbox.sessions,
-            certificates: sandbox.certificates,
-            notifications: sandbox.notifications,
-            settings: sandbox.settings,
+            user: cachedOffline.user,
+            registeredUsers: cachedOffline.registeredUsers,
+            children: cachedOffline.children,
+            trainers: cachedOffline.trainers,
+            teacherApplications: cachedOffline.teacherApplications,
+            enrollments: cachedOffline.enrollments,
+            sessions: cachedOffline.sessions,
+            certificates: cachedOffline.certificates,
+            notifications: cachedOffline.notifications,
           });
         } else {
           // Public visitor mode: keep live-synced courses, categories, schoolLevels & settings untouched
           set({
             authReady: true,
-            isLiveFirebase: false,
             isDemoMode: false,
             user: null,
             registeredUsers: [],
@@ -715,9 +947,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
     });
 
-    return () => {
+    const cleanup = () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);
+        window.removeEventListener('focus', handleVisibilityOrFocus);
+        document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       }
       unsubAuth();
       unsubCourses();
@@ -725,89 +959,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
       unsubLevels();
       unsubSettings();
       roleUnsubs.forEach((u) => u());
+      if (activeInitCleanup === cleanup) {
+        activeInitCleanup = null;
+      }
     };
-  },
-
-  loginAdminWithCredentials: async (username, login) => {
-    try {
-      const authRes = await apiFetch<{
-        token: string;
-        username: string;
-        user: AppUser;
-      }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ username: username.trim(), login: login.trim() }),
-      });
-
-      const fullState = await apiFetch<SandboxState & { adminUsername: string }>(
-        '/api/admin/state',
-        {},
-        authRes.token
-      );
-
-      localStorage.removeItem(DEMO_ROLE_KEY);
-      set({
-        authReady: true,
-        isLiveFirebase: false,
-        isDemoMode: false,
-        adminToken: authRes.token,
-        adminUsername: fullState.adminUsername || authRes.username,
-        user: authRes.user,
-        registeredUsers: fullState.registeredUsers,
-        children: fullState.children,
-        categories: fullState.categories,
-        schoolLevels: fullState.schoolLevels,
-        courses: fullState.courses,
-        trainers: fullState.trainers,
-        teacherApplications: fullState.teacherApplications,
-        enrollments: fullState.enrollments,
-        sessions: fullState.sessions,
-        certificates: fullState.certificates,
-        notifications: fullState.notifications,
-        settings: fullState.settings,
-      });
-      get().addToast('success', 'Connexion administrateur réussie.');
-      return true;
-    } catch (error) {
-      get().addToast('error', formatActionError(error, 'Identifiants incorrects.'));
-      return false;
-    }
-  },
-
-  adminUpdateCredentials: async ({ newUsername, newLogin }) => {
-    const state = get();
-    if (!state.adminToken) {
-      get().addToast('error', 'Session administrateur requise pour modifier ces identifiants.');
-      return false;
-    }
-    try {
-      const res = await apiFetch<{
-        ok: boolean;
-        token: string;
-        username: string;
-        user: AppUser;
-      }>(
-        '/api/admin/credentials',
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            ...(newUsername?.trim() ? { newUsername: newUsername.trim() } : {}),
-            ...(newLogin?.trim() ? { newLogin: newLogin.trim() } : {}),
-          }),
-        },
-        state.adminToken
-      );
-      set({
-        adminToken: res.token,
-        adminUsername: res.username,
-        user: res.user,
-      });
-      get().addToast('success', 'Identifiants de connexion mis à jour.');
-      return true;
-    } catch (error) {
-      get().addToast('error', formatActionError(error, 'Impossible de modifier les identifiants.'));
-      return false;
-    }
+    activeInitCleanup = cleanup;
+    return cleanup;
   },
 
   loginWithGoogle: async () => {
@@ -896,33 +1053,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
-  enterDemoMode: (role) => {
-    localStorage.setItem(DEMO_ROLE_KEY, role);
-    const sandbox = loadSandboxState();
-    set({
-      isLiveFirebase: false,
-      isDemoMode: true,
-      user: SEED_DEMO_USERS[role],
-      ...sandbox,
-    });
-    const labels: Record<UserRole, string> = {
-      parent: 'Espace Parent',
-      formateur: 'Espace Formateur',
-      admin: 'Dashboard Administrateur',
-    };
-    get().addToast('info', `Mode aperçu local activé : ${labels[role]}`);
-  },
-
   logout: async () => {
-    localStorage.removeItem(DEMO_ROLE_KEY);
+    localStorage.removeItem(LEGACY_DEMO_ROLE_KEY);
+    clearOfflineLivePrivateData();
     if (auth.currentUser) {
       await signOut(auth);
     }
     set({
       user: null,
-      adminToken: null,
-      adminUsername: null,
-      isLiveFirebase: false,
       isDemoMode: false,
       children: [],
       enrollments: [],
@@ -1050,57 +1188,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return newEnrollments;
     }
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const isOffline = isBrowserOffline();
     if (isOffline) {
-      let updatedQueue = loadOfflineQueue();
       for (const enr of newEnrollments) {
-        updatedQueue = enqueueOfflineEnrollment({
+        enqueueOfflineEnrollment({
           child: newChild,
           enrollment: enr,
           notification: newNotif,
         });
       }
-      set({ pendingSyncCount: updatedQueue.length + loadOfflineTeacherQueue().length });
+      if (state.user) {
+        const nextChildren = [newChild, ...state.children];
+        const nextEnrollments = [...newEnrollments, ...state.enrollments];
+        const nextUsers = state.registeredUsers.some((u) => u.uid === applicantUser.uid)
+          ? state.registeredUsers
+          : [applicantUser, ...state.registeredUsers];
+        saveOfflineLiveSnapshot({
+          registeredUsers: nextUsers,
+          children: nextChildren,
+          enrollments: nextEnrollments,
+        });
+        set({
+          registeredUsers: nextUsers,
+          children: nextChildren,
+          enrollments: nextEnrollments,
+        });
+      }
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
       get().addToast(
         'info',
-        'Enregistrée hors ligne ! Votre demande sera synchronisée automatiquement dès le retour d’internet.'
+        'Enregistrée hors ligne ! Synchronisation automatique dès le retour d’internet.'
       );
       return newEnrollments;
-    }
-
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{
-          ok: boolean;
-          child: ChildProfile;
-          enrollments: Enrollment[];
-        }>(
-          '/api/admin/enrollments/batch',
-          {
-            method: 'POST',
-            body: JSON.stringify({ child: newChild, enrollments: newEnrollments }),
-          },
-          state.adminToken
-        );
-        set((s) => {
-          const userExists = s.registeredUsers.some((u) => u.uid === applicantUser.uid);
-          return {
-            registeredUsers: userExists ? s.registeredUsers : [applicantUser, ...s.registeredUsers],
-            children: [res.child, ...s.children],
-            enrollments: [...res.enrollments, ...s.enrollments],
-          };
-        });
-        get().addToast(
-          'success',
-          res.enrollments.length > 1
-            ? `${res.enrollments.length} inscriptions ajoutées.`
-            : 'Inscription ajoutée.'
-        );
-        return res.enrollments;
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’ajouter l’inscription.'));
-        return null;
-      }
     }
 
     try {
@@ -1121,15 +1240,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return newEnrollments;
     } catch (error) {
       if (isTransientNetworkError(error)) {
-        let updatedQueue = loadOfflineQueue();
         for (const enr of newEnrollments) {
-          updatedQueue = enqueueOfflineEnrollment({
+          enqueueOfflineEnrollment({
             child: newChild,
             enrollment: enr,
             notification: newNotif,
           });
         }
-        set({ pendingSyncCount: updatedQueue.length + loadOfflineTeacherQueue().length });
+        set({ pendingSyncCount: getTotalOfflinePendingCount() });
         get().addToast(
           'info',
           'Connexion instable : demande sauvegardée localement pour synchronisation.'
@@ -1142,23 +1260,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
       );
       return null;
     }
-  },
-
-  createEnrollmentFlow: async (input) => {
-    const created = await get().createMultiEnrollmentFlow({
-      firstName: input.firstName,
-      lastName: input.lastName,
-      birthDate: input.birthDate,
-      schoolLevel: input.schoolLevel,
-      courses: [input.course],
-      address: input.address,
-      preferredSchedule: input.preferredSchedule,
-      phone: input.phone,
-      contactEmail: input.contactEmail,
-      paymentMethod: input.paymentMethod,
-      asClientLead: input.asClientLead,
-    });
-    return created?.[0] ?? null;
   },
 
   submitTeacherApplication: async (input) => {
@@ -1195,11 +1296,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return newApp;
     }
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    if (isOffline) {
+    if (isBrowserOffline()) {
       enqueueOfflineTeacherApplication(newApp);
       set({
-        pendingSyncCount: loadOfflineQueue().length + loadOfflineTeacherQueue().length,
+        pendingSyncCount: getTotalOfflinePendingCount(),
       });
       get().addToast(
         'info',
@@ -1216,7 +1316,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       if (isTransientNetworkError(error)) {
         enqueueOfflineTeacherApplication(newApp);
         set({
-          pendingSyncCount: loadOfflineQueue().length + loadOfflineTeacherQueue().length,
+          pendingSyncCount: getTotalOfflinePendingCount(),
         });
         get().addToast(
           'info',
@@ -1242,11 +1342,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const nextStatus: EnrollmentStatus = target.status === 'confirmee' ? 'en_cours' : target.status;
     const nowIso = new Date().toISOString();
 
+    const resolvedTrainerId =
+      state.user?.role === 'formateur'
+        ? state.user.uid
+        : target.trainerUserId ?? state.user?.uid ?? 'admin_uid';
+
     const newSession: TrainingSession = {
       id: createUniqueId('sess'),
       enrollmentId: target.id,
       parentId: target.parentId,
-      trainerId: target.trainerUserId ?? state.user?.uid ?? 'demo_trainer_uid',
+      trainerId: resolvedTrainerId,
       sessionNumber: nextCompleted,
       scheduledDate: new Date().toLocaleDateString('fr-FR', {
         day: '2-digit',
@@ -1267,7 +1372,60 @@ export const useAppStore = create<AppStore>((set, get) => ({
       createdAt: nowIso,
     };
 
+    const applyOptimisticSession = () => {
+      const nextEnrollments = state.enrollments.map((e) =>
+        e.id === enrollmentId
+          ? {
+              ...e,
+              completedSessions: nextCompleted,
+              progressPercent: nextProgress,
+              status: nextStatus,
+              updatedAt: nowIso,
+            }
+          : e
+      );
+      const nextSessions = [newSession, ...state.sessions];
+      const nextNotifs = [notif, ...state.notifications];
+      set({
+        enrollments: nextEnrollments,
+        sessions: nextSessions,
+        notifications: nextNotifs,
+      });
+      return { nextEnrollments, nextSessions, nextNotifs };
+    };
+
+    const queueTrainerSessionOffline = () => {
+      const next = applyOptimisticSession();
+      saveOfflineLiveSnapshot({
+        enrollments: next.nextEnrollments,
+        sessions: next.nextSessions,
+        notifications: next.nextNotifs,
+      });
+      enqueueOfflineTrainerAction({
+        id: newSession.id,
+        kind: 'mark_session',
+        enrollmentId,
+        session: newSession,
+        enrollmentUpdates: {
+          completedSessions: nextCompleted,
+          progressPercent: nextProgress,
+          status: nextStatus,
+        },
+        notification: notif,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast(
+        'info',
+        `Séance ${nextCompleted} enregistrée hors ligne. Synchronisation automatique au retour du réseau.`
+      );
+      return true;
+    };
+
     if (!state.isDemoMode) {
+      if (isBrowserOffline()) {
+        return queueTrainerSessionOffline();
+      }
       try {
         await createSessionDoc(newSession);
         await updateEnrollmentDoc(enrollmentId, {
@@ -1281,33 +1439,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
           // non-blocking
         }
       } catch (error) {
+        if (isTransientNetworkError(error)) {
+          return queueTrainerSessionOffline();
+        }
         get().addToast('error', formatActionError(error, 'Échec de validation de la séance.'));
         return false;
       }
     } else {
-      const nextEnrollments = state.enrollments.map((e) =>
-        e.id === enrollmentId
-          ? {
-              ...e,
-              completedSessions: nextCompleted,
-              progressPercent: nextProgress,
-              status: nextStatus,
-              updatedAt: nowIso,
-            }
-          : e
-      );
+      const next = applyOptimisticSession();
       const nextState: SandboxState = {
         ...loadSandboxState(),
-        enrollments: nextEnrollments,
-        sessions: [newSession, ...state.sessions],
-        notifications: [notif, ...state.notifications],
+        enrollments: next.nextEnrollments,
+        sessions: next.nextSessions,
+        notifications: next.nextNotifs,
       };
       saveSandboxState(nextState);
-      set({
-        enrollments: nextState.enrollments,
-        sessions: nextState.sessions,
-        notifications: nextState.notifications,
-      });
     }
 
     get().addToast('success', `Séance ${nextCompleted} marquée comme effectuée.`);
@@ -1319,7 +1465,39 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const nowIso = new Date().toISOString();
     const clamped = Math.max(0, Math.min(100, Math.round(progressPercent)));
 
+    const applyOptimisticProgress = () => {
+      const nextEnrollments = state.enrollments.map((e) =>
+        e.id === enrollmentId
+          ? { ...e, progressPercent: clamped, trainerNotes: notes, status: 'en_cours' as const, updatedAt: nowIso }
+          : e
+      );
+      set({ enrollments: nextEnrollments });
+      return nextEnrollments;
+    };
+
+    const queueProgressOffline = () => {
+      const nextEnrollments = applyOptimisticProgress();
+      saveOfflineLiveSnapshot({ enrollments: nextEnrollments });
+      enqueueOfflineTrainerAction({
+        id: `prog_${enrollmentId}`,
+        kind: 'update_progress',
+        enrollmentId,
+        enrollmentUpdates: {
+          progressPercent: clamped,
+          trainerNotes: notes,
+          status: 'en_cours',
+        },
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Progression enregistrée hors ligne. Synchro automatique au retour du réseau.');
+      return true;
+    };
+
     if (!state.isDemoMode) {
+      if (isBrowserOffline()) {
+        return queueProgressOffline();
+      }
       try {
         await updateEnrollmentDoc(enrollmentId, {
           progressPercent: clamped,
@@ -1327,18 +1505,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
           status: 'en_cours',
         });
       } catch (error) {
+        if (isTransientNetworkError(error)) {
+          return queueProgressOffline();
+        }
         get().addToast('error', formatActionError(error, 'Impossible d’enregistrer la progression.'));
         return false;
       }
     } else {
-      const nextEnrollments = state.enrollments.map((e) =>
-        e.id === enrollmentId
-          ? { ...e, progressPercent: clamped, trainerNotes: notes, status: 'en_cours' as const, updatedAt: nowIso }
-          : e
-      );
+      const nextEnrollments = applyOptimisticProgress();
       const nextState: SandboxState = { ...loadSandboxState(), enrollments: nextEnrollments };
       saveSandboxState(nextState);
-      set({ enrollments: nextEnrollments });
     }
     get().addToast('success', 'Progression pédagogique enregistrée.');
     return true;
@@ -1378,57 +1554,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       createdAt: nowIso,
     };
 
-    if (state.adminToken) {
-      try {
-        await apiFetch<{ ok: boolean; certificate: CertificateRecord }>(
-          '/api/admin/certificates',
-          { method: 'POST', body: JSON.stringify(cert) },
-          state.adminToken
-        );
-        const enrRes = await apiFetch<{ ok: boolean; enrollment: Enrollment }>(
-          `/api/admin/enrollments/${encodeURIComponent(enrollmentId)}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify({
-              status: 'terminee',
-              progressPercent: 100,
-              completedSessions: target.totalSessions,
-              trainerNotes: notes || target.trainerNotes || '',
-              certificateNumber: certNumber,
-            }),
-          },
-          state.adminToken
-        );
-        set((s) => ({
-          enrollments: s.enrollments.map((e) => (e.id === enrollmentId ? enrRes.enrollment : e)),
-          certificates: s.certificates.some((c) => c.certificateNumber === certNumber)
-            ? s.certificates
-            : [cert, ...s.certificates],
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de générer le certificat.'));
-        return null;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await createCertificateDoc(cert);
-        await updateEnrollmentDoc(enrollmentId, {
-          status: 'terminee',
-          progressPercent: 100,
-          completedSessions: target.totalSessions,
-          trainerNotes: notes || target.trainerNotes,
-          certificateNumber: certNumber,
-        });
-        try {
-          await createNotificationDoc(notif);
-        } catch {
-          // non-blocking
-        }
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de générer le certificat.'));
-        return null;
-      }
-    } else {
+    const applyOptimisticComplete = () => {
       const nextEnrollments = state.enrollments.map((e) =>
         e.id === enrollmentId
           ? {
@@ -1444,18 +1570,76 @@ export const useAppStore = create<AppStore>((set, get) => ({
       );
       const existsCert = state.certificates.some((c) => c.certificateNumber === certNumber);
       const nextCerts = existsCert ? state.certificates : [cert, ...state.certificates];
-      const nextState: SandboxState = {
-        ...loadSandboxState(),
+      const nextNotifs = [notif, ...state.notifications];
+      set({
         enrollments: nextEnrollments,
         certificates: nextCerts,
-        notifications: [notif, ...state.notifications],
+        notifications: nextNotifs,
+      });
+      return { nextEnrollments, nextCerts, nextNotifs };
+    };
+
+    const queueCompleteOffline = () => {
+      const next = applyOptimisticComplete();
+      saveOfflineLiveSnapshot({
+        enrollments: next.nextEnrollments,
+        certificates: next.nextCerts,
+        notifications: next.nextNotifs,
+      });
+      enqueueOfflineTrainerAction({
+        id: `complete_${enrollmentId}`,
+        kind: 'complete_training',
+        enrollmentId,
+        certificate: cert,
+        enrollmentUpdates: {
+          status: 'terminee',
+          progressPercent: 100,
+          completedSessions: target.totalSessions,
+          trainerNotes: notes || target.trainerNotes,
+          certificateNumber: certNumber,
+        },
+        notification: notif,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', `Certificat ${certNumber} préparé hors ligne. Synchro automatique au retour du réseau.`);
+      return cert;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) {
+        return queueCompleteOffline();
+      }
+      try {
+        await createCertificateDoc(cert);
+        await updateEnrollmentDoc(enrollmentId, {
+          status: 'terminee',
+          progressPercent: 100,
+          completedSessions: target.totalSessions,
+          trainerNotes: notes || target.trainerNotes,
+          certificateNumber: certNumber,
+        });
+        try {
+          await createNotificationDoc(notif);
+        } catch {
+          // non-blocking
+        }
+      } catch (error) {
+        if (isTransientNetworkError(error)) {
+          return queueCompleteOffline();
+        }
+        get().addToast('error', formatActionError(error, 'Impossible de générer le certificat.'));
+        return null;
+      }
+    } else {
+      const next = applyOptimisticComplete();
+      const nextState: SandboxState = {
+        ...loadSandboxState(),
+        enrollments: next.nextEnrollments,
+        certificates: next.nextCerts,
+        notifications: next.nextNotifs,
       };
       saveSandboxState(nextState);
-      set({
-        enrollments: nextState.enrollments,
-        certificates: nextState.certificates,
-        notifications: nextState.notifications,
-      });
     }
 
     get().addToast('success', `Formation terminée ! Certificat ${certNumber} généré.`);
@@ -1527,83 +1711,28 @@ export const useAppStore = create<AppStore>((set, get) => ({
             }
           : null;
 
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{
-          ok: boolean;
-          enrollment: Enrollment;
-          certificate?: CertificateRecord;
-          notification?: AppNotification;
-        }>(
-          `/api/admin/enrollments/${encodeURIComponent(enrollmentId)}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify({
-              ...(updates.status ? { status: updates.status } : {}),
-              ...(updates.paymentStatus ? { paymentStatus: updates.paymentStatus } : {}),
-              ...(clearingTrainer
-                ? { trainerId: '', trainerUserId: '', trainerName: '' }
-                : trainer
-                  ? {
-                      trainerId: trainer.id,
-                      trainerUserId: trainer.userId || trainer.id,
-                      trainerName: trainer.fullName,
-                    }
-                  : {}),
-            }),
-          },
-          state.adminToken
-        );
-        set((s) => ({
-          enrollments: s.enrollments.map((e) => (e.id === enrollmentId ? res.enrollment : e)),
-          certificates:
-            res.certificate &&
-            !s.certificates.some((c) => c.certificateNumber === res.certificate!.certificateNumber)
-              ? [res.certificate, ...s.certificates]
-              : s.certificates,
-          notifications: res.notification ? [res.notification, ...s.notifications] : s.notifications,
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de mettre à jour l’inscription.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        if (autoCert) {
-          await createCertificateDoc(autoCert);
-        }
-        await updateEnrollmentDoc(enrollmentId, {
-          ...(updates.status ? { status: updates.status } : {}),
-          ...(updates.paymentStatus ? { paymentStatus: updates.paymentStatus } : {}),
-          ...(isCompleting
-            ? {
-                progressPercent: 100,
-                completedSessions: target.totalSessions,
-                certificateNumber: autoCertNumber,
-              }
-            : {}),
-          ...(clearingTrainer
-            ? { trainerId: '', trainerUserId: '', trainerName: '' }
-            : trainer
-              ? {
-                  trainerId: trainer.id,
-                  trainerUserId: trainer.userId || trainer.id,
-                  trainerName: trainer.fullName,
-                }
-              : {}),
-        });
-        if (notif) {
-          try {
-            await createNotificationDoc(notif);
-          } catch {
-            // non-blocking
+    const enrollmentPatch: Partial<Enrollment> = {
+      ...(updates.status ? { status: updates.status } : {}),
+      ...(updates.paymentStatus ? { paymentStatus: updates.paymentStatus } : {}),
+      ...(isCompleting
+        ? {
+            progressPercent: 100,
+            completedSessions: target.totalSessions,
+            certificateNumber: autoCertNumber,
           }
-        }
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de mettre à jour l’inscription.'));
-        return false;
-      }
-    } else {
+        : {}),
+      ...(clearingTrainer
+        ? { trainerId: '', trainerUserId: '', trainerName: '' }
+        : trainer
+          ? {
+              trainerId: trainer.id,
+              trainerUserId: trainer.userId || trainer.id,
+              trainerName: trainer.fullName,
+            }
+          : {}),
+    };
+
+    const applyLocalEnrollmentUpdate = () => {
       const nextEnrollments = state.enrollments.map((e) => {
         if (e.id !== enrollmentId) return e;
         const next: Enrollment = {
@@ -1638,14 +1767,64 @@ export const useAppStore = create<AppStore>((set, get) => ({
           ? [autoCert, ...state.certificates]
           : state.certificates;
       const nextNotifs = notif ? [notif, ...state.notifications] : state.notifications;
+      set({ enrollments: nextEnrollments, certificates: nextCerts, notifications: nextNotifs });
+      return { nextEnrollments, nextCerts, nextNotifs };
+    };
+
+    const queueEnrollmentUpdateOffline = () => {
+      const next = applyLocalEnrollmentUpdate();
+      saveOfflineLiveSnapshot({
+        enrollments: next.nextEnrollments,
+        certificates: next.nextCerts,
+        notifications: next.nextNotifs,
+      });
+      enqueueOfflineAdminAction({
+        id: `adm_enr_upd_${enrollmentId}`,
+        kind: 'update_enrollment',
+        targetId: enrollmentId,
+        enrollmentId,
+        updates: enrollmentPatch,
+        autoCert,
+        notification: notif,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Modification enregistrée hors ligne. Synchro automatique au retour du réseau.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) {
+        return queueEnrollmentUpdateOffline();
+      }
+      try {
+        if (autoCert) {
+          await createCertificateDoc(autoCert);
+        }
+        await updateEnrollmentDoc(enrollmentId, enrollmentPatch);
+        if (notif) {
+          try {
+            await createNotificationDoc(notif);
+          } catch {
+            // non-blocking
+          }
+        }
+      } catch (error) {
+        if (isTransientNetworkError(error)) {
+          return queueEnrollmentUpdateOffline();
+        }
+        get().addToast('error', formatActionError(error, 'Impossible de mettre à jour l’inscription.'));
+        return false;
+      }
+    } else {
+      const next = applyLocalEnrollmentUpdate();
       const nextState: SandboxState = {
         ...loadSandboxState(),
-        enrollments: nextEnrollments,
-        certificates: nextCerts,
-        notifications: nextNotifs,
+        enrollments: next.nextEnrollments,
+        certificates: next.nextCerts,
+        notifications: next.nextNotifs,
       };
       saveSandboxState(nextState);
-      set({ enrollments: nextEnrollments, certificates: nextCerts, notifications: nextNotifs });
     }
 
     get().addToast(
@@ -1662,28 +1841,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   adminEditEnrollment: async (enrollmentId, updates) => {
     const state = get();
     const nowIso = new Date().toISOString();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; enrollment: Enrollment }>(
-          `/api/admin/enrollments/${encodeURIComponent(enrollmentId)}`,
-          { method: 'PUT', body: JSON.stringify(updates) },
-          state.adminToken
-        );
-        set((s) => ({
-          enrollments: s.enrollments.map((e) => (e.id === enrollmentId ? res.enrollment : e)),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de modifier l’inscription.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await updateEnrollmentDoc(enrollmentId, updates);
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de modifier l’inscription.'));
-        return false;
-      }
-    } else {
+    const applyLocalEdit = () => {
       const nextEnrollments = state.enrollments.map((e) => {
         if (e.id !== enrollmentId) return e;
         const next: Enrollment = { ...e, ...updates, updatedAt: nowIso };
@@ -1694,9 +1852,42 @@ export const useAppStore = create<AppStore>((set, get) => ({
         }
         return next;
       });
-      const nextState: SandboxState = { ...loadSandboxState(), enrollments: nextEnrollments };
-      saveSandboxState(nextState);
       set({ enrollments: nextEnrollments });
+      return nextEnrollments;
+    };
+
+    const queueEditOffline = () => {
+      const nextEnrollments = applyLocalEdit();
+      saveOfflineLiveSnapshot({ enrollments: nextEnrollments });
+      enqueueOfflineAdminAction({
+        id: `adm_enr_edit_${enrollmentId}`,
+        kind: 'update_enrollment',
+        targetId: enrollmentId,
+        enrollmentId,
+        updates,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Inscription modifiée hors ligne. Synchro automatique au retour du réseau.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) {
+        return queueEditOffline();
+      }
+      try {
+        await updateEnrollmentDoc(enrollmentId, updates);
+      } catch (error) {
+        if (isTransientNetworkError(error)) {
+          return queueEditOffline();
+        }
+        get().addToast('error', formatActionError(error, 'Impossible de modifier l’inscription.'));
+        return false;
+      }
+    } else {
+      const nextEnrollments = applyLocalEdit();
+      saveSandboxState({ ...loadSandboxState(), enrollments: nextEnrollments });
     }
     get().addToast('success', 'Inscription modifiée.');
     return true;
@@ -1704,40 +1895,52 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteEnrollment: async (enrollmentId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/enrollments/${encodeURIComponent(enrollmentId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({
-          enrollments: s.enrollments.filter((e) => e.id !== enrollmentId),
-          sessions: s.sessions.filter((sess) => sess.enrollmentId !== enrollmentId),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer l’inscription.'));
-        return false;
+    const linkedSessionIds = state.sessions
+      .filter((s) => s.enrollmentId === enrollmentId)
+      .map((s) => s.id);
+    const applyLocalDelete = () => {
+      const nextEnrollments = state.enrollments.filter((e) => e.id !== enrollmentId);
+      const nextSessions = state.sessions.filter((sess) => sess.enrollmentId !== enrollmentId);
+      set({ enrollments: nextEnrollments, sessions: nextSessions });
+      return { nextEnrollments, nextSessions };
+    };
+    const queueDeleteOffline = () => {
+      const next = applyLocalDelete();
+      saveOfflineLiveSnapshot({ enrollments: next.nextEnrollments, sessions: next.nextSessions });
+      enqueueOfflineAdminAction({
+        id: `adm_enr_del_${enrollmentId}`,
+        kind: 'delete_enrollment',
+        targetId: enrollmentId,
+        enrollmentId,
+        linkedSessionIds,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Suppression enregistrée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) {
+        return queueDeleteOffline();
       }
-    } else if (!state.isDemoMode) {
       try {
         await deleteEnrollmentDoc(enrollmentId);
-        const linkedSessions = state.sessions.filter((s) => s.enrollmentId === enrollmentId);
-        await Promise.allSettled(linkedSessions.map((s) => deleteSessionDoc(s.id)));
+        await Promise.allSettled(linkedSessionIds.map((id) => deleteSessionDoc(id)));
       } catch (error) {
+        if (isTransientNetworkError(error)) {
+          return queueDeleteOffline();
+        }
         get().addToast('error', formatActionError(error, 'Impossible de supprimer l’inscription.'));
         return false;
       }
     } else {
-      const nextEnrollments = state.enrollments.filter((e) => e.id !== enrollmentId);
-      const nextSessions = state.sessions.filter((sess) => sess.enrollmentId !== enrollmentId);
-      const nextState: SandboxState = {
+      const next = applyLocalDelete();
+      saveSandboxState({
         ...loadSandboxState(),
-        enrollments: nextEnrollments,
-        sessions: nextSessions,
-      };
-      saveSandboxState(nextState);
-      set({ enrollments: nextEnrollments, sessions: nextSessions });
+        enrollments: next.nextEnrollments,
+        sessions: next.nextSessions,
+      });
     }
     get().addToast('info', 'Inscription supprimée.');
     return true;
@@ -1745,33 +1948,41 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminUpdateSession: async (sessionId, updates) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; session: TrainingSession }>(
-          `/api/admin/sessions/${encodeURIComponent(sessionId)}`,
-          { method: 'PUT', body: JSON.stringify(updates) },
-          state.adminToken
-        );
-        set((s) => ({
-          sessions: s.sessions.map((sess) => (sess.id === sessionId ? res.session : sess)),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de modifier la séance.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextSessions = state.sessions.map((sess) =>
+        sess.id === sessionId ? { ...sess, ...updates } : sess
+      );
+      set({ sessions: nextSessions });
+      return nextSessions;
+    };
+    const queueOffline = () => {
+      const nextSessions = applyLocal();
+      saveOfflineLiveSnapshot({ sessions: nextSessions });
+      enqueueOfflineAdminAction({
+        id: `adm_sess_upd_${sessionId}`,
+        kind: 'update_session',
+        targetId: sessionId,
+        sessionId,
+        updates,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Séance modifiée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await updateSessionDoc(sessionId, updates);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de modifier la séance.'));
         return false;
       }
     } else {
-      const nextSessions = state.sessions.map((sess) =>
-        sess.id === sessionId ? { ...sess, ...updates } : sess
-      );
+      const nextSessions = applyLocal();
       saveSandboxState({ ...loadSandboxState(), sessions: nextSessions });
-      set({ sessions: nextSessions });
     }
     get().addToast('success', 'Séance modifiée.');
     return true;
@@ -1779,29 +1990,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteSession: async (sessionId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/sessions/${encodeURIComponent(sessionId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({ sessions: s.sessions.filter((sess) => sess.id !== sessionId) }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer la séance.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextSessions = state.sessions.filter((sess) => sess.id !== sessionId);
+      set({ sessions: nextSessions });
+      return nextSessions;
+    };
+    const queueOffline = () => {
+      const nextSessions = applyLocal();
+      saveOfflineLiveSnapshot({ sessions: nextSessions });
+      enqueueOfflineAdminAction({
+        id: `adm_sess_del_${sessionId}`,
+        kind: 'delete_session',
+        targetId: sessionId,
+        sessionId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Séance supprimée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await deleteSessionDoc(sessionId);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer la séance.'));
         return false;
       }
     } else {
-      const nextSessions = state.sessions.filter((sess) => sess.id !== sessionId);
+      const nextSessions = applyLocal();
       saveSandboxState({ ...loadSandboxState(), sessions: nextSessions });
-      set({ sessions: nextSessions });
     }
     get().addToast('info', 'Séance supprimée.');
     return true;
@@ -1813,35 +2033,41 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminUpdateCertificate: async (certNumber, updates) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; certificate: CertificateRecord }>(
-          `/api/admin/certificates/${encodeURIComponent(certNumber)}`,
-          { method: 'PUT', body: JSON.stringify(updates) },
-          state.adminToken
-        );
-        set((s) => ({
-          certificates: s.certificates.map((c) =>
-            c.certificateNumber === certNumber ? res.certificate : c
-          ),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de modifier le certificat.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextCerts = state.certificates.map((c) =>
+        c.certificateNumber === certNumber ? { ...c, ...updates } : c
+      );
+      set({ certificates: nextCerts });
+      return nextCerts;
+    };
+    const queueOffline = () => {
+      const nextCerts = applyLocal();
+      saveOfflineLiveSnapshot({ certificates: nextCerts });
+      enqueueOfflineAdminAction({
+        id: `adm_cert_upd_${certNumber}`,
+        kind: 'update_certificate',
+        targetId: certNumber,
+        certNumber,
+        updates,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Certificat modifié hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await updateCertificateDoc(certNumber, updates);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de modifier le certificat.'));
         return false;
       }
     } else {
-      const nextCerts = state.certificates.map((c) =>
-        c.certificateNumber === certNumber ? { ...c, ...updates } : c
-      );
+      const nextCerts = applyLocal();
       saveSandboxState({ ...loadSandboxState(), certificates: nextCerts });
-      set({ certificates: nextCerts });
     }
     get().addToast('success', 'Certificat modifié.');
     return true;
@@ -1849,45 +2075,52 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteCertificate: async (certNumber) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/certificates/${encodeURIComponent(certNumber)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({
-          certificates: s.certificates.filter((c) => c.certificateNumber !== certNumber),
-          enrollments: s.enrollments.map((e) =>
-            e.certificateNumber === certNumber ? { ...e, certificateNumber: undefined } : e
-          ),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer le certificat.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await deleteCertificateDoc(certNumber);
-        const linkedEnrollments = state.enrollments.filter((e) => e.certificateNumber === certNumber);
-        await Promise.allSettled(
-          linkedEnrollments.map((e) => updateEnrollmentDoc(e.id, { certificateNumber: '' }))
-        );
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer le certificat.'));
-        return false;
-      }
-    } else {
+    const linkedEnrollmentIds = state.enrollments
+      .filter((e) => e.certificateNumber === certNumber)
+      .map((e) => e.id);
+    const applyLocal = () => {
       const nextCerts = state.certificates.filter((c) => c.certificateNumber !== certNumber);
       const nextEnrollments = state.enrollments.map((e) =>
         e.certificateNumber === certNumber ? { ...e, certificateNumber: undefined } : e
       );
+      set({ certificates: nextCerts, enrollments: nextEnrollments });
+      return { nextCerts, nextEnrollments };
+    };
+    const queueOffline = () => {
+      const next = applyLocal();
+      saveOfflineLiveSnapshot({ certificates: next.nextCerts, enrollments: next.nextEnrollments });
+      enqueueOfflineAdminAction({
+        id: `adm_cert_del_${certNumber}`,
+        kind: 'delete_certificate',
+        targetId: certNumber,
+        certNumber,
+        linkedEnrollmentIds,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Certificat supprimé hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await deleteCertificateDoc(certNumber);
+        await Promise.allSettled(
+          linkedEnrollmentIds.map((id) => updateEnrollmentDoc(id, { certificateNumber: '' }))
+        );
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible de supprimer le certificat.'));
+        return false;
+      }
+    } else {
+      const next = applyLocal();
       saveSandboxState({
         ...loadSandboxState(),
-        certificates: nextCerts,
-        enrollments: nextEnrollments,
+        certificates: next.nextCerts,
+        enrollments: next.nextEnrollments,
       });
-      set({ certificates: nextCerts, enrollments: nextEnrollments });
     }
     get().addToast('info', 'Certificat supprimé.');
     return true;
@@ -1895,40 +2128,42 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminSaveCourse: async (course) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; course: Course }>(
-          `/api/admin/courses/${encodeURIComponent(course.id)}`,
-          { method: 'PUT', body: JSON.stringify(course) },
-          state.adminToken
-        );
-        set((s) => {
-          const exists = s.courses.some((c) => c.id === res.course.id);
-          return {
-            courses: exists
-              ? s.courses.map((c) => (c.id === res.course.id ? res.course : c))
-              : [res.course, ...s.courses],
-          };
-        });
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette formation.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await saveCourseDoc(course);
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette formation.'));
-        return false;
-      }
-    } else {
+    const applyLocal = () => {
       const exists = state.courses.some((c) => c.id === course.id);
       const nextCourses = exists
         ? state.courses.map((c) => (c.id === course.id ? course : c))
         : [course, ...state.courses];
-      const nextState: SandboxState = { ...loadSandboxState(), courses: nextCourses };
-      saveSandboxState(nextState);
       set({ courses: nextCourses });
+      return nextCourses;
+    };
+    const queueOffline = () => {
+      const nextCourses = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), courses: nextCourses });
+      saveOfflineLiveSnapshot({ courses: nextCourses });
+      enqueueOfflineAdminAction({
+        id: `adm_course_save_${course.id}`,
+        kind: 'save_course',
+        targetId: course.id,
+        course,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', `Formation "${course.title}" enregistrée hors ligne.`);
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await saveCourseDoc(course);
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette formation.'));
+        return false;
+      }
+    } else {
+      const nextCourses = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), courses: nextCourses });
     }
     get().addToast('success', `Formation "${course.title}" enregistrée.`);
     return true;
@@ -1936,30 +2171,39 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteCourse: async (courseId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/courses/${encodeURIComponent(courseId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({ courses: s.courses.filter((c) => c.id !== courseId) }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer cette formation.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextCourses = state.courses.filter((c) => c.id !== courseId);
+      set({ courses: nextCourses });
+      return nextCourses;
+    };
+    const queueOffline = () => {
+      const nextCourses = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), courses: nextCourses });
+      saveOfflineLiveSnapshot({ courses: nextCourses });
+      enqueueOfflineAdminAction({
+        id: `adm_course_del_${courseId}`,
+        kind: 'delete_course',
+        targetId: courseId,
+        courseId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Formation supprimée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await deleteCourseDoc(courseId);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer cette formation.'));
         return false;
       }
     } else {
-      const nextCourses = state.courses.filter((c) => c.id !== courseId);
-      const nextState: SandboxState = { ...loadSandboxState(), courses: nextCourses };
-      saveSandboxState(nextState);
-      set({ courses: nextCourses });
+      const nextCourses = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), courses: nextCourses });
     }
     get().addToast('info', 'Formation supprimée.');
     return true;
@@ -1967,40 +2211,42 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminSaveCategory: async (category) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; category: Category }>(
-          `/api/admin/categories/${encodeURIComponent(category.id)}`,
-          { method: 'PUT', body: JSON.stringify(category) },
-          state.adminToken
-        );
-        set((s) => {
-          const exists = s.categories.some((c) => c.id === res.category.id);
-          return {
-            categories: exists
-              ? s.categories.map((c) => (c.id === res.category.id ? res.category : c))
-              : [res.category, ...s.categories],
-          };
-        });
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette catégorie.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await saveCategoryDoc(category);
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette catégorie.'));
-        return false;
-      }
-    } else {
+    const applyLocal = () => {
       const exists = state.categories.some((c) => c.id === category.id);
       const nextCategories = exists
         ? state.categories.map((c) => (c.id === category.id ? category : c))
         : [category, ...state.categories];
-      const nextState: SandboxState = { ...loadSandboxState(), categories: nextCategories };
-      saveSandboxState(nextState);
       set({ categories: nextCategories });
+      return nextCategories;
+    };
+    const queueOffline = () => {
+      const nextCategories = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), categories: nextCategories });
+      saveOfflineLiveSnapshot({ categories: nextCategories });
+      enqueueOfflineAdminAction({
+        id: `adm_cat_save_${category.id}`,
+        kind: 'save_category',
+        targetId: category.id,
+        category,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', `Catégorie "${category.name}" enregistrée hors ligne.`);
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await saveCategoryDoc(category);
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette catégorie.'));
+        return false;
+      }
+    } else {
+      const nextCategories = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), categories: nextCategories });
     }
     get().addToast('success', `Catégorie "${category.name}" enregistrée.`);
     return true;
@@ -2008,30 +2254,39 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteCategory: async (categoryId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/categories/${encodeURIComponent(categoryId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({ categories: s.categories.filter((c) => c.id !== categoryId) }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer cette catégorie.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextCategories = state.categories.filter((c) => c.id !== categoryId);
+      set({ categories: nextCategories });
+      return nextCategories;
+    };
+    const queueOffline = () => {
+      const nextCategories = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), categories: nextCategories });
+      saveOfflineLiveSnapshot({ categories: nextCategories });
+      enqueueOfflineAdminAction({
+        id: `adm_cat_del_${categoryId}`,
+        kind: 'delete_category',
+        targetId: categoryId,
+        categoryId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Catégorie supprimée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await deleteCategoryDoc(categoryId);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer cette catégorie.'));
         return false;
       }
     } else {
-      const nextCategories = state.categories.filter((c) => c.id !== categoryId);
-      const nextState: SandboxState = { ...loadSandboxState(), categories: nextCategories };
-      saveSandboxState(nextState);
-      set({ categories: nextCategories });
+      const nextCategories = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), categories: nextCategories });
     }
     get().addToast('info', 'Catégorie supprimée.');
     return true;
@@ -2039,40 +2294,42 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminSaveSchoolLevel: async (level) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; level: SchoolLevel }>(
-          `/api/admin/school-levels/${encodeURIComponent(level.id)}`,
-          { method: 'PUT', body: JSON.stringify(level) },
-          state.adminToken
-        );
-        set((s) => {
-          const exists = s.schoolLevels.some((l) => l.id === res.level.id);
-          return {
-            schoolLevels: exists
-              ? s.schoolLevels.map((l) => (l.id === res.level.id ? res.level : l))
-              : [...s.schoolLevels, res.level],
-          };
-        });
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette classe.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await saveSchoolLevelDoc(level);
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette classe.'));
-        return false;
-      }
-    } else {
+    const applyLocal = () => {
       const exists = state.schoolLevels.some((l) => l.id === level.id);
       const nextLevels = exists
         ? state.schoolLevels.map((l) => (l.id === level.id ? level : l))
         : [...state.schoolLevels, level];
-      const nextState: SandboxState = { ...loadSandboxState(), schoolLevels: nextLevels };
-      saveSandboxState(nextState);
       set({ schoolLevels: nextLevels });
+      return nextLevels;
+    };
+    const queueOffline = () => {
+      const nextLevels = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), schoolLevels: nextLevels });
+      saveOfflineLiveSnapshot({ schoolLevels: nextLevels });
+      enqueueOfflineAdminAction({
+        id: `adm_lvl_save_${level.id}`,
+        kind: 'save_school_level',
+        targetId: level.id,
+        level,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', `Classe "${level.name}" enregistrée hors ligne.`);
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await saveSchoolLevelDoc(level);
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer cette classe.'));
+        return false;
+      }
+    } else {
+      const nextLevels = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), schoolLevels: nextLevels });
     }
     get().addToast('success', `Classe "${level.name}" enregistrée.`);
     return true;
@@ -2080,38 +2337,42 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteSchoolLevel: async (levelId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/school-levels/${encodeURIComponent(levelId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({ schoolLevels: s.schoolLevels.filter((l) => l.id !== levelId) }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer cette classe.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextLevels = state.schoolLevels.filter((l) => l.id !== levelId);
+      set({ schoolLevels: nextLevels });
+      return nextLevels;
+    };
+    const queueOffline = () => {
+      const nextLevels = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), schoolLevels: nextLevels });
+      saveOfflineLiveSnapshot({ schoolLevels: nextLevels });
+      enqueueOfflineAdminAction({
+        id: `adm_lvl_del_${levelId}`,
+        kind: 'delete_school_level',
+        targetId: levelId,
+        levelId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Classe supprimée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await deleteSchoolLevelDoc(levelId);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer cette classe.'));
         return false;
       }
     } else {
-      const nextLevels = state.schoolLevels.filter((l) => l.id !== levelId);
-      const nextState: SandboxState = { ...loadSandboxState(), schoolLevels: nextLevels };
-      saveSandboxState(nextState);
-      set({ schoolLevels: nextLevels });
+      const nextLevels = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), schoolLevels: nextLevels });
     }
     get().addToast('info', 'Classe supprimée.');
     return true;
-  },
-
-  adminUpdateUserRole: async (_uid, _role) => {
-    get().addToast('error', 'Le rôle d’une personne inscrite ne peut plus être modifié.');
-    return false;
   },
 
   adminUpdateUser: async (uid, updates) => {
@@ -2127,33 +2388,47 @@ export const useAppStore = create<AppStore>((set, get) => ({
       ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
       ...(updates.address !== undefined ? { address: updates.address } : {}),
     };
-    if (state.adminToken) {
+    const applyLocal = () => {
+      const nextUsers = state.registeredUsers.map((u) =>
+        u.uid === uid ? { ...u, ...safeUpdates, role: u.role, updatedAt: nowIso } : u
+      );
+      set({ registeredUsers: nextUsers });
+      return nextUsers;
+    };
+    const queueOffline = () => {
+      const nextUsers = applyLocal();
+      saveOfflineLiveSnapshot({ registeredUsers: nextUsers });
+      enqueueOfflineAdminAction({
+        id: `adm_user_upd_${uid}`,
+        kind: 'update_user',
+        targetId: uid,
+        uid,
+        updates: safeUpdates,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Profil utilisateur modifié hors ligne.');
+      return true;
+    };
+
+    const isSyntheticLead = uid.startsWith('inscrit_') || !state.registeredUsers.some((u) => u.uid === uid);
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
-        const res = await apiFetch<{ ok: boolean; user: AppUser }>(
-          `/api/admin/users/${encodeURIComponent(uid)}`,
-          { method: 'PUT', body: JSON.stringify(safeUpdates) },
-          state.adminToken
-        );
-        set((s) => ({
-          registeredUsers: s.registeredUsers.map((u) => (u.uid === uid ? res.user : u)),
-        }));
+        if (isSyntheticLead) {
+          await updateLeadEnrollmentsContactDoc(uid, safeUpdates);
+        } else {
+          await updateUserDoc(uid, safeUpdates);
+        }
       } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de modifier cet utilisateur.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await updateUserDoc(uid, safeUpdates);
-      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de modifier cet utilisateur.'));
         return false;
       }
     } else {
-      const nextUsers = state.registeredUsers.map((u) =>
-        u.uid === uid ? { ...u, ...safeUpdates, role: u.role, updatedAt: nowIso } : u
-      );
+      const nextUsers = applyLocal();
       saveSandboxState({ ...loadSandboxState(), registeredUsers: nextUsers });
-      set({ registeredUsers: nextUsers });
     }
     get().addToast('success', 'Profil utilisateur modifié.');
     return true;
@@ -2161,31 +2436,42 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteUser: async (uid) => {
     const state = get();
-    if (state.adminToken) {
+    const applyLocal = () => {
+      const nextUsers = state.registeredUsers.filter((u) => u.uid !== uid);
+      set({ registeredUsers: nextUsers });
+      return nextUsers;
+    };
+    const queueOffline = () => {
+      const nextUsers = applyLocal();
+      saveOfflineLiveSnapshot({ registeredUsers: nextUsers });
+      enqueueOfflineAdminAction({
+        id: `adm_user_del_${uid}`,
+        kind: 'delete_user',
+        targetId: uid,
+        uid,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Utilisateur supprimé hors ligne.');
+      return true;
+    };
+
+    const isSyntheticLead = uid.startsWith('inscrit_') || !state.registeredUsers.some((u) => u.uid === uid);
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
-        await apiFetch(
-          `/api/admin/users/${encodeURIComponent(uid)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({
-          registeredUsers: s.registeredUsers.filter((u) => u.uid !== uid),
-        }));
+        if (!isSyntheticLead) {
+          await deleteUserDoc(uid);
+        }
       } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer cet utilisateur.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await deleteUserDoc(uid);
-      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer cet utilisateur.'));
         return false;
       }
     } else {
-      const nextUsers = state.registeredUsers.filter((u) => u.uid !== uid);
+      const nextUsers = applyLocal();
       saveSandboxState({ ...loadSandboxState(), registeredUsers: nextUsers });
-      set({ registeredUsers: nextUsers });
     }
     get().addToast('info', 'Utilisateur supprimé.');
     return true;
@@ -2193,33 +2479,41 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminUpdateChild: async (childId, updates) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; child: ChildProfile }>(
-          `/api/admin/children/${encodeURIComponent(childId)}`,
-          { method: 'PUT', body: JSON.stringify(updates) },
-          state.adminToken
-        );
-        set((s) => ({
-          children: s.children.map((c) => (c.id === childId ? res.child : c)),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de modifier cet élève.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextChildren = state.children.map((c) =>
+        c.id === childId ? { ...c, ...updates } : c
+      );
+      set({ children: nextChildren });
+      return nextChildren;
+    };
+    const queueOffline = () => {
+      const nextChildren = applyLocal();
+      saveOfflineLiveSnapshot({ children: nextChildren });
+      enqueueOfflineAdminAction({
+        id: `adm_child_upd_${childId}`,
+        kind: 'update_child',
+        targetId: childId,
+        childId,
+        updates,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Profil élève modifié hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await updateChildDoc(childId, updates);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de modifier cet élève.'));
         return false;
       }
     } else {
-      const nextChildren = state.children.map((c) =>
-        c.id === childId ? { ...c, ...updates } : c
-      );
+      const nextChildren = applyLocal();
       saveSandboxState({ ...loadSandboxState(), children: nextChildren });
-      set({ children: nextChildren });
     }
     get().addToast('success', 'Profil élève modifié.');
     return true;
@@ -2227,29 +2521,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteChild: async (childId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/children/${encodeURIComponent(childId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({ children: s.children.filter((c) => c.id !== childId) }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer cet élève.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextChildren = state.children.filter((c) => c.id !== childId);
+      set({ children: nextChildren });
+      return nextChildren;
+    };
+    const queueOffline = () => {
+      const nextChildren = applyLocal();
+      saveOfflineLiveSnapshot({ children: nextChildren });
+      enqueueOfflineAdminAction({
+        id: `adm_child_del_${childId}`,
+        kind: 'delete_child',
+        targetId: childId,
+        childId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Élève supprimé hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await deleteChildDoc(childId);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer cet élève.'));
         return false;
       }
     } else {
-      const nextChildren = state.children.filter((c) => c.id !== childId);
+      const nextChildren = applyLocal();
       saveSandboxState({ ...loadSandboxState(), children: nextChildren });
-      set({ children: nextChildren });
     }
     get().addToast('info', 'Élève supprimé.');
     return true;
@@ -2257,40 +2560,41 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminSaveTrainer: async (trainer) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; trainer: Trainer }>(
-          `/api/admin/trainers/${encodeURIComponent(trainer.id)}`,
-          { method: 'PUT', body: JSON.stringify(trainer) },
-          state.adminToken
-        );
-        set((s) => {
-          const exists = s.trainers.some((t) => t.id === res.trainer.id);
-          return {
-            trainers: exists
-              ? s.trainers.map((t) => (t.id === res.trainer.id ? res.trainer : t))
-              : [res.trainer, ...s.trainers],
-          };
-        });
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer ce formateur.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await saveTrainerDoc(trainer);
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer ce formateur.'));
-        return false;
-      }
-    } else {
+    const applyLocal = () => {
       const exists = state.trainers.some((t) => t.id === trainer.id);
       const nextTrainers = exists
         ? state.trainers.map((t) => (t.id === trainer.id ? trainer : t))
         : [trainer, ...state.trainers];
-      const nextState: SandboxState = { ...loadSandboxState(), trainers: nextTrainers };
-      saveSandboxState(nextState);
       set({ trainers: nextTrainers });
+      return nextTrainers;
+    };
+    const queueOffline = () => {
+      const nextTrainers = applyLocal();
+      saveOfflineLiveSnapshot({ trainers: nextTrainers });
+      enqueueOfflineAdminAction({
+        id: `adm_tr_save_${trainer.id}`,
+        kind: 'save_trainer',
+        targetId: trainer.id,
+        trainer,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', `Formateur ${trainer.fullName} enregistré hors ligne.`);
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await saveTrainerDoc(trainer);
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer ce formateur.'));
+        return false;
+      }
+    } else {
+      const nextTrainers = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), trainers: nextTrainers });
     }
     get().addToast('success', `Formateur ${trainer.fullName} enregistré.`);
     return true;
@@ -2305,29 +2609,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteTrainer: async (trainerId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/trainers/${encodeURIComponent(trainerId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({ trainers: s.trainers.filter((t) => t.id !== trainerId) }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer ce formateur.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextTrainers = state.trainers.filter((t) => t.id !== trainerId);
+      set({ trainers: nextTrainers });
+      return nextTrainers;
+    };
+    const queueOffline = () => {
+      const nextTrainers = applyLocal();
+      saveOfflineLiveSnapshot({ trainers: nextTrainers });
+      enqueueOfflineAdminAction({
+        id: `adm_tr_del_${trainerId}`,
+        kind: 'delete_trainer',
+        targetId: trainerId,
+        trainerId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Formateur supprimé hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await deleteTrainerDoc(trainerId);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer ce formateur.'));
         return false;
       }
     } else {
-      const nextTrainers = state.trainers.filter((t) => t.id !== trainerId);
+      const nextTrainers = applyLocal();
       saveSandboxState({ ...loadSandboxState(), trainers: nextTrainers });
-      set({ trainers: nextTrainers });
     }
     get().addToast('info', 'Formateur supprimé.');
     return true;
@@ -2356,51 +2669,48 @@ export const useAppStore = create<AppStore>((set, get) => ({
       createdAt: nowIso,
     };
 
-    if (state.adminToken) {
-      try {
-        const appRes = await apiFetch<{ ok: boolean; application: TeacherApplication }>(
-          `/api/admin/teacher-applications/${encodeURIComponent(appId)}`,
-          { method: 'PUT', body: JSON.stringify({ status: 'acceptee' }) },
-          state.adminToken
-        );
-        const trRes = await apiFetch<{ ok: boolean; trainer: Trainer }>(
-          `/api/admin/trainers/${encodeURIComponent(newTrainer.id)}`,
-          { method: 'PUT', body: JSON.stringify(newTrainer) },
-          state.adminToken
-        );
-        set((s) => ({
-          teacherApplications: s.teacherApplications.map((a) =>
-            a.id === appId ? appRes.application : a
-          ),
-          trainers: s.trainers.some((t) => t.id === trRes.trainer.id)
-            ? s.trainers
-            : [trRes.trainer, ...s.trainers],
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’accepter cette candidature.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
-      try {
-        await updateTeacherApplicationStatusDoc(appId, 'acceptee');
-        await saveTrainerDoc(newTrainer);
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’accepter cette candidature.'));
-        return false;
-      }
-    } else {
+    const applyLocal = () => {
       const nextApps = state.teacherApplications.map((a) =>
         a.id === appId ? { ...a, status: 'acceptee' as const, updatedAt: nowIso } : a
       );
       const trainerExists = state.trainers.some((t) => t.id === newTrainer.id || t.phone === newTrainer.phone);
       const nextTrainers = trainerExists ? state.trainers : [newTrainer, ...state.trainers];
-      const nextState: SandboxState = {
-        ...loadSandboxState(),
-        teacherApplications: nextApps,
-        trainers: nextTrainers,
-      };
-      saveSandboxState(nextState);
       set({ teacherApplications: nextApps, trainers: nextTrainers });
+      return { nextApps, nextTrainers };
+    };
+    const queueOffline = () => {
+      const next = applyLocal();
+      saveOfflineLiveSnapshot({ teacherApplications: next.nextApps, trainers: next.nextTrainers });
+      enqueueOfflineAdminAction({
+        id: `adm_tapp_acc_${appId}`,
+        kind: 'accept_teacher_app',
+        targetId: appId,
+        appId,
+        trainer: newTrainer,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', `${target.fullName} accepté(e) hors ligne. Synchro automatique au retour du réseau.`);
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
+      try {
+        await updateTeacherApplicationStatusDoc(appId, 'acceptee');
+        await saveTrainerDoc(newTrainer);
+      } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
+        get().addToast('error', formatActionError(error, 'Impossible d’accepter cette candidature.'));
+        return false;
+      }
+    } else {
+      const next = applyLocal();
+      saveSandboxState({
+        ...loadSandboxState(),
+        teacherApplications: next.nextApps,
+        trainers: next.nextTrainers,
+      });
     }
     get().addToast('success', `Demande acceptée : ${target.fullName} ajouté(e) à l’équipe des formateurs !`);
     return true;
@@ -2412,37 +2722,40 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (!target) return false;
     const nowIso = new Date().toISOString();
 
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; application: TeacherApplication }>(
-          `/api/admin/teacher-applications/${encodeURIComponent(appId)}`,
-          { method: 'PUT', body: JSON.stringify({ status: 'refusee' }) },
-          state.adminToken
-        );
-        set((s) => ({
-          teacherApplications: s.teacherApplications.map((a) => (a.id === appId ? res.application : a)),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de refuser cette candidature.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextApps = state.teacherApplications.map((a) =>
+        a.id === appId ? { ...a, status: 'refusee' as const, updatedAt: nowIso } : a
+      );
+      set({ teacherApplications: nextApps });
+      return nextApps;
+    };
+    const queueOffline = () => {
+      const nextApps = applyLocal();
+      saveOfflineLiveSnapshot({ teacherApplications: nextApps });
+      enqueueOfflineAdminAction({
+        id: `adm_tapp_rej_${appId}`,
+        kind: 'reject_teacher_app',
+        targetId: appId,
+        appId,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', `Demande de ${target.fullName} refusée hors ligne.`);
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await updateTeacherApplicationStatusDoc(appId, 'refusee');
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de refuser cette candidature.'));
         return false;
       }
     } else {
-      const nextApps = state.teacherApplications.map((a) =>
-        a.id === appId ? { ...a, status: 'refusee' as const, updatedAt: nowIso } : a
-      );
-      const nextState: SandboxState = {
-        ...loadSandboxState(),
-        teacherApplications: nextApps,
-      };
-      saveSandboxState(nextState);
-      set({ teacherApplications: nextApps });
+      const nextApps = applyLocal();
+      saveSandboxState({ ...loadSandboxState(), teacherApplications: nextApps });
     }
     get().addToast('info', `Demande de ${target.fullName} refusée.`);
     return true;
@@ -2451,33 +2764,41 @@ export const useAppStore = create<AppStore>((set, get) => ({
   adminUpdateTeacherApplication: async (appId, updates) => {
     const state = get();
     const nowIso = new Date().toISOString();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; application: TeacherApplication }>(
-          `/api/admin/teacher-applications/${encodeURIComponent(appId)}`,
-          { method: 'PUT', body: JSON.stringify(updates) },
-          state.adminToken
-        );
-        set((s) => ({
-          teacherApplications: s.teacherApplications.map((a) => (a.id === appId ? res.application : a)),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de modifier cette candidature.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextApps = state.teacherApplications.map((a) =>
+        a.id === appId ? { ...a, ...updates, updatedAt: nowIso } : a
+      );
+      set({ teacherApplications: nextApps });
+      return nextApps;
+    };
+    const queueOffline = () => {
+      const nextApps = applyLocal();
+      saveOfflineLiveSnapshot({ teacherApplications: nextApps });
+      enqueueOfflineAdminAction({
+        id: `adm_tapp_upd_${appId}`,
+        kind: 'update_teacher_app',
+        targetId: appId,
+        appId,
+        updates,
+        createdAt: nowIso,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Candidature modifiée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await updateTeacherApplicationDoc(appId, updates);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de modifier cette candidature.'));
         return false;
       }
     } else {
-      const nextApps = state.teacherApplications.map((a) =>
-        a.id === appId ? { ...a, ...updates, updatedAt: nowIso } : a
-      );
+      const nextApps = applyLocal();
       saveSandboxState({ ...loadSandboxState(), teacherApplications: nextApps });
-      set({ teacherApplications: nextApps });
     }
     get().addToast('success', 'Candidature mise à jour.');
     return true;
@@ -2485,31 +2806,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminDeleteTeacherApplication: async (appId) => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        await apiFetch(
-          `/api/admin/teacher-applications/${encodeURIComponent(appId)}`,
-          { method: 'DELETE' },
-          state.adminToken
-        );
-        set((s) => ({
-          teacherApplications: s.teacherApplications.filter((a) => a.id !== appId),
-        }));
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de supprimer cette candidature.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const applyLocal = () => {
+      const nextApps = state.teacherApplications.filter((a) => a.id !== appId);
+      set({ teacherApplications: nextApps });
+      return nextApps;
+    };
+    const queueOffline = () => {
+      const nextApps = applyLocal();
+      saveOfflineLiveSnapshot({ teacherApplications: nextApps });
+      enqueueOfflineAdminAction({
+        id: `adm_tapp_del_${appId}`,
+        kind: 'delete_teacher_app',
+        targetId: appId,
+        appId,
+        createdAt: new Date().toISOString(),
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Candidature supprimée hors ligne.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await deleteTeacherApplicationDoc(appId);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible de supprimer cette candidature.'));
         return false;
       }
     } else {
-      const nextApps = state.teacherApplications.filter((a) => a.id !== appId);
+      const nextApps = applyLocal();
       saveSandboxState({ ...loadSandboxState(), teacherApplications: nextApps });
-      set({ teacherApplications: nextApps });
     }
     get().addToast('info', 'Candidature supprimée.');
     return true;
@@ -2518,22 +2846,28 @@ export const useAppStore = create<AppStore>((set, get) => ({
   adminSaveSettings: async (settings) => {
     const state = get();
     const updated = { ...settings, updatedAt: new Date().toISOString() };
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; settings: SiteSettings }>(
-          '/api/admin/settings',
-          { method: 'PUT', body: JSON.stringify(updated) },
-          state.adminToken
-        );
-        set({ settings: res.settings });
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible d’enregistrer les paramètres.'));
-        return false;
-      }
-    } else if (!state.isDemoMode) {
+    const queueOffline = () => {
+      set({ settings: updated });
+      saveSandboxState({ ...loadSandboxState(), settings: updated });
+      saveOfflineLiveSnapshot({ settings: updated });
+      enqueueOfflineAdminAction({
+        id: 'adm_settings_site',
+        kind: 'save_settings',
+        targetId: 'site',
+        settings: updated,
+        createdAt: updated.updatedAt,
+      });
+      set({ pendingSyncCount: getTotalOfflinePendingCount() });
+      get().addToast('info', 'Paramètres enregistrés hors ligne. Synchro automatique au retour du réseau.');
+      return true;
+    };
+
+    if (!state.isDemoMode) {
+      if (isBrowserOffline()) return queueOffline();
       try {
         await saveSiteSettingsDoc(updated);
       } catch (error) {
+        if (isTransientNetworkError(error)) return queueOffline();
         get().addToast('error', formatActionError(error, 'Impossible d’enregistrer les paramètres.'));
         return false;
       }
@@ -2568,28 +2902,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   adminCleanupDemoData: async () => {
     const state = get();
-    if (state.adminToken) {
-      try {
-        const res = await apiFetch<{ ok: boolean; state: SandboxState }>(
-          '/api/admin/cleanup-demo',
-          { method: 'POST' },
-          state.adminToken
-        );
-        set({
-          registeredUsers: res.state.registeredUsers,
-          children: res.state.children,
-          enrollments: res.state.enrollments,
-          sessions: res.state.sessions,
-          certificates: res.state.certificates,
-          notifications: res.state.notifications,
-          teacherApplications: res.state.teacherApplications,
-          trainers: res.state.trainers,
-        });
-      } catch (error) {
-        get().addToast('error', formatActionError(error, 'Impossible de nettoyer les données d’exemple.'));
-        return false;
-      }
-    } else if (state.isLiveFirebase && state.user?.role === 'admin') {
+    if (state.isLiveFirebase && state.user?.role === 'admin') {
       try {
         const seedUserIds = new Set(SEED_REGISTERED_USERS.map((u) => u.uid));
         const seedChildIds = new Set(SEED_CHILDREN.map((c) => c.id));

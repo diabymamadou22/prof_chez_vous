@@ -11,7 +11,7 @@ import {
 import { motion } from 'motion/react';
 import { useAppStore } from '../store/useAppStore';
 import { teacherApplicationSchema } from '../utils/validation';
-import { EASE_PRO, MotionPage, MotionSuccessBadge, SPRING_SNAPPY } from '../components/ui/MotionPrimitives';
+import { MotionPage, MotionSuccessBadge, SPRING_SNAPPY } from '../components/ui/MotionPrimitives';
 import type { z } from 'zod';
 import type { TeacherApplication } from '../types/domain';
 
@@ -155,10 +155,7 @@ export function TeacherApplyPage() {
         </h1>
       </div>
 
-      <motion.form
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3, ease: EASE_PRO }}
+      <form
         onSubmit={form.handleSubmit(onSubmit)}
         className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm space-y-4"
       >
@@ -337,7 +334,7 @@ export function TeacherApplyPage() {
             <span>{submitting ? 'Envoi...' : 'Envoyer'}</span>
           </button>
         </div>
-      </motion.form>
+      </form>
     </MotionPage>
   );
 }

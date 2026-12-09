@@ -191,3 +191,188 @@ test('offlineTrainerActionQueue enqueues sessions, deduplicates progress updates
   removeOfflineTrainerAction('prog_enr_1_b', mem);
   assert.equal(loadOfflineTrainerActionQueue(mem).length, 1);
 });
+
+import {
+  clearOfflineLivePrivateData,
+  enqueueOfflineAdminAction,
+  getTotalOfflinePendingCount,
+  loadOfflineAdminActionQueue,
+  loadOfflineLiveSnapshot,
+  removeOfflineAdminAction,
+  saveOfflineLiveSnapshot,
+} from './offlineQueue';
+
+test('offlineLiveSnapshot saves, reloads, and clears only private user data on logout', () => {
+  const mem = createMemoryStorage();
+  assert.equal(loadOfflineLiveSnapshot(mem), null);
+
+  saveOfflineLiveSnapshot(
+    {
+      user: {
+        uid: 'admin_1',
+        email: 'admin@exemple.fr',
+        displayName: 'Admin Test',
+        role: 'admin',
+        createdAt: '2026-12-09T08:00:00.000Z',
+        updatedAt: '2026-12-09T08:00:00.000Z',
+      },
+      enrollments: [
+        {
+          id: 'enr_cached',
+          parentId: 'parent_1',
+          parentName: 'Parent',
+          parentEmail: 'parent@exemple.fr',
+          childId: 'child_1',
+          childName: 'Élève',
+          courseId: 'c1',
+          courseTitle: 'Maths',
+          address: 'Cocody',
+          preferredSchedule: 'Samedi',
+          phone: '+22507000000',
+          status: 'en_attente',
+          paymentStatus: 'en_attente',
+          paymentMethod: 'especes',
+          amount: 45000,
+          progressPercent: 0,
+          completedSessions: 0,
+          totalSessions: 8,
+          createdAt: '2026-12-09T08:00:00.000Z',
+          updatedAt: '2026-12-09T08:00:00.000Z',
+        },
+      ],
+      courses: [
+        {
+          id: 'c1',
+          title: 'Maths',
+          category: 'Pédagogique',
+          ageRange: '5ème - Terminale',
+          minAge: 10,
+          maxAge: 20,
+          level: 'Débutant',
+          durationHours: 12,
+          sessionsCount: 8,
+          price: 45000,
+          imageUrl: '/icon.svg',
+          shortDescription: 'Cours maths',
+          description: 'Cours maths à domicile',
+          objectives: [],
+          program: [],
+          active: true,
+          createdAt: '2026-12-09T08:00:00.000Z',
+        },
+      ],
+    },
+    mem
+  );
+
+  const loaded = loadOfflineLiveSnapshot(mem);
+  assert.ok(loaded);
+  assert.equal(loaded.user?.uid, 'admin_1');
+  assert.equal(loaded.enrollments.length, 1);
+  assert.equal(loaded.courses?.length, 1);
+
+  clearOfflineLivePrivateData(mem);
+  const afterLogout = loadOfflineLiveSnapshot(mem);
+  assert.ok(afterLogout);
+  assert.equal(afterLogout.user, null);
+  assert.equal(afterLogout.enrollments.length, 0);
+  assert.equal(afterLogout.courses?.length, 1);
+});
+
+test('offlineAdminActionQueue merges enrollment updates, supersedes deleted courses, and counts pending items', () => {
+  const mem = createMemoryStorage();
+  const baseCourse = {
+    id: 'c_new',
+    title: 'Anglais',
+    category: 'Pédagogique',
+    ageRange: '5ème - Terminale',
+    minAge: 10,
+    maxAge: 20,
+    level: 'Débutant' as const,
+    durationHours: 12,
+    sessionsCount: 8,
+    price: 40000,
+    imageUrl: '/icon.svg',
+    shortDescription: 'Anglais',
+    description: 'Cours d’anglais',
+    objectives: [],
+    program: [],
+    active: true,
+    createdAt: '2026-12-09T08:00:00.000Z',
+  };
+
+  enqueueOfflineAdminAction(
+    {
+      id: 'adm_c1',
+      kind: 'save_course',
+      targetId: 'c_new',
+      course: baseCourse,
+      createdAt: '2026-12-09T08:01:00.000Z',
+    },
+    mem
+  );
+  enqueueOfflineAdminAction(
+    {
+      id: 'adm_c2',
+      kind: 'save_course',
+      targetId: 'c_new',
+      course: { ...baseCourse, price: 50000 },
+      createdAt: '2026-12-09T08:02:00.000Z',
+    },
+    mem
+  );
+
+  assert.equal(loadOfflineAdminActionQueue(mem).length, 1);
+
+  // Deleting the same course supersedes prior save_course
+  enqueueOfflineAdminAction(
+    {
+      id: 'adm_c3',
+      kind: 'delete_course',
+      targetId: 'c_new',
+      courseId: 'c_new',
+      createdAt: '2026-12-09T08:03:00.000Z',
+    },
+    mem
+  );
+
+  const afterDel = loadOfflineAdminActionQueue(mem);
+  assert.equal(afterDel.length, 1);
+  assert.equal(afterDel[0].kind, 'delete_course');
+
+  // Consecutive enrollment updates merge cleanly
+  enqueueOfflineAdminAction(
+    {
+      id: 'adm_e1',
+      kind: 'update_enrollment',
+      targetId: 'enr_9',
+      enrollmentId: 'enr_9',
+      updates: { status: 'confirmee' },
+      createdAt: '2026-12-09T08:04:00.000Z',
+    },
+    mem
+  );
+  enqueueOfflineAdminAction(
+    {
+      id: 'adm_e2',
+      kind: 'update_enrollment',
+      targetId: 'enr_9',
+      enrollmentId: 'enr_9',
+      updates: { paymentStatus: 'paye' },
+      createdAt: '2026-12-09T08:05:00.000Z',
+    },
+    mem
+  );
+
+  const queue = loadOfflineAdminActionQueue(mem);
+  assert.equal(queue.length, 2);
+  const enrAction = queue.find((a) => a.kind === 'update_enrollment');
+  assert.ok(enrAction && enrAction.kind === 'update_enrollment');
+  assert.equal(enrAction.updates.status, 'confirmee');
+  assert.equal(enrAction.updates.paymentStatus, 'paye');
+
+  assert.equal(getTotalOfflinePendingCount(mem), 2);
+  removeOfflineAdminAction('adm_c3', mem);
+  assert.equal(getTotalOfflinePendingCount(mem), 1);
+});
+

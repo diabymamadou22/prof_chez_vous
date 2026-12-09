@@ -1,11 +1,10 @@
 import { Link, useParams } from 'react-router-dom';
-import { motion } from 'motion/react';
 import { ArrowLeft, ArrowRight, Check, Clock, Plus } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { formatCurrency } from '../utils/businessRules';
 import { SafeImage } from '../components/ui/SafeImage';
 import { CourseSelectionBar } from '../components/ui/CourseSelectionBar';
-import { EASE_PRO, MotionCounter, MotionPage, MotionSplitHeading } from '../components/ui/MotionPrimitives';
+import { MotionCounter, MotionPage, MotionSplitHeading } from '../components/ui/MotionPrimitives';
 
 export function CourseDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -47,12 +46,7 @@ export function CourseDetailPage() {
         <span>Retour aux formations</span>
       </Link>
 
-      <motion.article
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.28, ease: EASE_PRO }}
-        className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm grid grid-cols-1 lg:grid-cols-12"
-      >
+      <article className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm grid grid-cols-1 lg:grid-cols-12">
         {/* Course Essentials */}
         <div className="lg:col-span-7 p-4 sm:p-6 space-y-3.5 order-2 lg:order-1">
           <div>
@@ -77,18 +71,15 @@ export function CourseDetailPage() {
               </h2>
               <ul className="space-y-1.5">
                 {programSteps.map((step, index) => (
-                  <motion.li
+                  <li
                     key={step}
-                    initial={{ opacity: 0, x: -12 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.3, delay: 0.08 + index * 0.055, ease: EASE_PRO }}
                     className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-700 leading-snug"
                   >
                     <span className="font-mono text-xs font-bold text-[#F97316] tabular-nums mt-0.5 shrink-0">
                       0{index + 1}
                     </span>
                     <span>{step}</span>
-                  </motion.li>
+                  </li>
                 ))}
               </ul>
             </div>
@@ -98,19 +89,14 @@ export function CourseDetailPage() {
         {/* Media, Price & Direct Enrollment CTA */}
         <aside className="lg:col-span-5 bg-slate-50/70 border-b lg:border-b-0 lg:border-l border-slate-200 flex flex-col order-1 lg:order-2">
           <div className="group card-img-gleam aspect-[16/9] max-h-52 sm:max-h-56 lg:max-h-none bg-slate-100 border-b border-slate-200 overflow-hidden">
-            <motion.div
-              initial={{ scale: 1.07 }}
-              animate={{ scale: 1 }}
-              transition={{ duration: 0.65, ease: EASE_PRO }}
-              className="w-full h-full"
-            >
+            <div className="w-full h-full">
               <SafeImage
                 src={course.imageUrl}
                 alt={course.title}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                 fallbackTitle={course.title}
               />
-            </motion.div>
+            </div>
           </div>
 
           <div className="p-4 sm:p-6 space-y-3 flex-1 flex flex-col justify-between">
@@ -168,7 +154,7 @@ export function CourseDetailPage() {
             </div>
           </div>
         </aside>
-      </motion.article>
+      </article>
       <CourseSelectionBar />
     </MotionPage>
   );

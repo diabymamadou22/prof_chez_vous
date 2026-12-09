@@ -1,7 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { motion } from 'motion/react';
 import { BookOpen, ClipboardCheck, GraduationCap, Home } from 'lucide-react';
-import { SPRING_TAB } from '../ui/MotionPrimitives';
 
 export function MobileBottomNav() {
   const { pathname } = useLocation();
@@ -69,17 +67,13 @@ export function MobileBottomNav() {
             >
               {tab.active && (
                 <>
-                  <motion.span
-                    layoutId="mobile-bottom-tab-bar"
-                    transition={SPRING_TAB}
+                  <span
                     aria-hidden="true"
                     className={`absolute top-0 left-4 right-4 h-[2.5px] rounded-b-full ${
                       tab.accent ? 'bg-[#F97316]' : 'bg-[#1E3A8A]'
                     }`}
                   />
-                  <motion.span
-                    layoutId="mobile-bottom-tab-bg"
-                    transition={SPRING_TAB}
+                  <span
                     aria-hidden="true"
                     className={`absolute inset-x-1.5 inset-y-1 rounded-xl ${
                       tab.accent ? 'bg-orange-50/90' : 'bg-blue-50/80'

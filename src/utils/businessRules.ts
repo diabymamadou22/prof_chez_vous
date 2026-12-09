@@ -518,3 +518,52 @@ export function computeSelectedCoursesSummary(
   };
 }
 
+function toTimestampMs(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export function sortByCreatedDesc<T extends { createdAt?: string; id: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const diff = toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+}
+
+export function sortByCreatedAsc<T extends { createdAt?: string; id: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const diff = toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+}
+
+export function sortUsersDesc(users: AppUser[]): AppUser[] {
+  return [...users].sort((a, b) => {
+    const diff = toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt);
+    return diff !== 0 ? diff : a.uid.localeCompare(b.uid);
+  });
+}
+
+export function sortCertificatesDesc<T extends { createdAt?: string; certificateNumber: string }>(
+  certs: T[]
+): T[] {
+  return [...certs].sort((a, b) => {
+    const diff = toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt);
+    return diff !== 0 ? diff : a.certificateNumber.localeCompare(b.certificateNumber);
+  });
+}
+
+export function sortSessionsAsc<T extends { sessionNumber: number; createdAt?: string; id: string }>(
+  sessions: T[]
+): T[] {
+  return [...sessions].sort((a, b) => {
+    if (a.sessionNumber !== b.sessionNumber) {
+      return a.sessionNumber - b.sessionNumber;
+    }
+    const diff = toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+}
+
+

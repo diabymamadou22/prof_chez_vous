@@ -4,7 +4,6 @@ import { motion } from 'motion/react';
 import { ArrowLeft, GraduationCap, Shield } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { PWAInstallButton } from './PWAInstallButton';
-import { SPRING_TAB } from '../ui/MotionPrimitives';
 
 export function Navbar() {
   const [scrolled, setScrolled] = useState(false);
@@ -119,9 +118,8 @@ export function Navbar() {
               >
                 <span>{link.label}</span>
                 {active && (
-                  <motion.span
-                    layoutId="navbar-active-bar"
-                    transition={SPRING_TAB}
+                  <span
+                    aria-hidden="true"
                     className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-[#F97316]"
                   />
                 )}

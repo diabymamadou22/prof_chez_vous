@@ -23,6 +23,7 @@ import type {
   CertificateRecord,
   ChildProfile,
   Course,
+  CourseLevel,
   Enrollment,
   SchoolLevel,
   SiteSettings,
@@ -32,6 +33,19 @@ import type {
   TrainingSession,
   UserRole,
 } from '../types/domain';
+import {
+  sortByCreatedAsc,
+  sortByCreatedDesc,
+  sortCertificatesDesc,
+  sortSchoolLevels,
+  sortSessionsAsc,
+  sortUsersDesc,
+} from '../utils/businessRules';
+
+export interface SnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+}
 
 function tsToIso(val: unknown): string {
   if (val instanceof Timestamp) {
@@ -43,6 +57,17 @@ function tsToIso(val: unknown): string {
 
 function clampStr(val: string | undefined, max: number): string {
   return (val ?? '').trim().slice(0, max);
+}
+
+function withMinStr(val: string | undefined, min: number, max: number, fallback: string): string {
+  const cleaned = clampStr(val, max);
+  return cleaned.length >= min ? cleaned : clampStr(fallback, max);
+}
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, num));
 }
 
 function isTransientUnavailableError(error: unknown): boolean {
@@ -146,8 +171,41 @@ export async function deleteUserDoc(uid: string): Promise<void> {
   }
 }
 
+export async function updateLeadEnrollmentsContactDoc(
+  parentId: string,
+  updates: Partial<Pick<AppUser, 'displayName' | 'email' | 'phone' | 'address'>>
+): Promise<void> {
+  const path = 'enrollments';
+  try {
+    const snap = await getDocs(query(collection(db, path), where('parentId', '==', parentId)));
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    for (const d of snap.docs) {
+      const cleanUpdates: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (updates.displayName !== undefined) {
+        cleanUpdates.parentName = withMinStr(updates.displayName, 2, 120, 'Demandeur');
+      }
+      if (updates.email !== undefined) {
+        cleanUpdates.parentEmail = withMinStr(updates.email, 3, 200, 'contact@demande-client.fr');
+      }
+      if (updates.phone !== undefined) {
+        cleanUpdates.phone = withMinStr(updates.phone, 6, 30, '00000000');
+      }
+      if (updates.address !== undefined) {
+        cleanUpdates.address = withMinStr(updates.address, 5, 300, 'À préciser');
+      }
+      batch.update(d.ref, cleanUpdates);
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export function subscribePublicCourses(
-  onData: (courses: Course[]) => void,
+  onData: (courses: Course[], meta: SnapshotMeta) => void,
   onErrorFallback?: () => void
 ): Unsubscribe {
   const path = 'courses';
@@ -176,7 +234,10 @@ export function subscribePublicCourses(
           createdAt: tsToIso(data.createdAt),
         };
       });
-      onData(items);
+      onData(sortByCreatedDesc(items), {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      });
     },
     (error) => {
       if (onErrorFallback) onErrorFallback();
@@ -187,7 +248,7 @@ export function subscribePublicCourses(
 }
 
 export function subscribeCategories(
-  onData: (categories: Category[]) => void,
+  onData: (categories: Category[], meta: SnapshotMeta) => void,
   onErrorFallback?: () => void
 ): Unsubscribe {
   const path = 'categories';
@@ -204,7 +265,10 @@ export function subscribeCategories(
           createdAt: tsToIso(data.createdAt),
         };
       });
-      onData(items);
+      onData(sortByCreatedAsc(items), {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      });
     },
     (error) => {
       if (onErrorFallback) onErrorFallback();
@@ -215,7 +279,7 @@ export function subscribeCategories(
 }
 
 export function subscribeSchoolLevels(
-  onData: (levels: SchoolLevel[]) => void,
+  onData: (levels: SchoolLevel[], meta: SnapshotMeta) => void,
   onErrorFallback?: () => void
 ): Unsubscribe {
   const path = 'schoolLevels';
@@ -232,7 +296,10 @@ export function subscribeSchoolLevels(
           createdAt: tsToIso(data.createdAt),
         };
       });
-      onData(items);
+      onData(sortSchoolLevels(items, false), {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      });
     },
     (error) => {
       if (onErrorFallback) onErrorFallback();
@@ -243,35 +310,42 @@ export function subscribeSchoolLevels(
 }
 
 export function subscribeSiteSettings(
-  onData: (settings: SiteSettings | null) => void
+  onData: (settings: SiteSettings | null, meta: SnapshotMeta) => void
 ): Unsubscribe {
   const path = 'settings/site';
   return onSnapshot(
     doc(db, 'settings', 'site'),
     (snap) => {
+      const meta: SnapshotMeta = {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      };
       if (!snap.exists()) {
-        onData(null);
+        onData(null, meta);
         return;
       }
       const d = snap.data();
-      onData({
-        siteName: d.siteName,
-        slogan: d.slogan,
-        logoUrl: d.logoUrl,
-        heroSubtitle: d.heroSubtitle,
-        heroDescription: d.heroDescription,
-        officeAddress: d.officeAddress,
-        serviceCities: d.serviceCities,
-        openingHours: d.openingHours,
-        directorName: d.directorName,
-        legalNotice: d.legalNotice,
-        contactPhone: d.contactPhone,
-        whatsappNumber: d.whatsappNumber,
-        contactEmail: d.contactEmail,
-        currency: d.currency,
-        homeFee: Number(d.homeFee),
-        updatedAt: tsToIso(d.updatedAt),
-      });
+      onData(
+        {
+          siteName: d.siteName,
+          slogan: d.slogan,
+          logoUrl: d.logoUrl,
+          heroSubtitle: d.heroSubtitle,
+          heroDescription: d.heroDescription,
+          officeAddress: d.officeAddress,
+          serviceCities: d.serviceCities,
+          openingHours: d.openingHours,
+          directorName: d.directorName,
+          legalNotice: d.legalNotice,
+          contactPhone: d.contactPhone,
+          whatsappNumber: d.whatsappNumber,
+          contactEmail: d.contactEmail,
+          currency: d.currency,
+          homeFee: Number(d.homeFee),
+          updatedAt: tsToIso(d.updatedAt),
+        },
+        meta
+      );
     },
     (error) => {
       if (isTransientUnavailableError(error)) return;
@@ -304,19 +378,21 @@ export function subscribeRoleCollections(
         collection(db, usersPath),
         (snap) => {
           onUsersCb(
-            snap.docs.map((d) => {
-              const data = d.data();
-              return {
-                uid: data.uid ?? d.id,
-                email: data.email,
-                displayName: data.displayName,
-                phone: data.phone,
-                address: data.address,
-                role: data.role as UserRole,
-                createdAt: tsToIso(data.createdAt),
-                updatedAt: tsToIso(data.updatedAt),
-              };
-            })
+            sortUsersDesc(
+              snap.docs.map((d) => {
+                const data = d.data();
+                return {
+                  uid: data.uid ?? d.id,
+                  email: data.email,
+                  displayName: data.displayName,
+                  phone: data.phone,
+                  address: data.address,
+                  role: data.role as UserRole,
+                  createdAt: tsToIso(data.createdAt),
+                  updatedAt: tsToIso(data.updatedAt),
+                };
+              })
+            )
           );
         },
         (error) => {
@@ -340,18 +416,20 @@ export function subscribeRoleCollections(
         childrenQuery,
         (snap) => {
           callbacks.onChildren(
-            snap.docs.map((d) => {
-              const data = d.data();
-              return {
-                id: data.id ?? d.id,
-                parentId: data.parentId,
-                firstName: data.firstName,
-                lastName: data.lastName,
-                birthDate: data.birthDate,
-                schoolLevel: data.schoolLevel,
-                createdAt: tsToIso(data.createdAt),
-              };
-            })
+            sortByCreatedDesc(
+              snap.docs.map((d) => {
+                const data = d.data();
+                return {
+                  id: data.id ?? d.id,
+                  parentId: data.parentId,
+                  firstName: data.firstName,
+                  lastName: data.lastName,
+                  birthDate: data.birthDate,
+                  schoolLevel: data.schoolLevel,
+                  createdAt: tsToIso(data.createdAt),
+                };
+              })
+            )
           );
         },
         (error) => {
@@ -376,36 +454,38 @@ export function subscribeRoleCollections(
       enrollmentsQuery,
       (snap) => {
         callbacks.onEnrollments(
-          snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: data.id ?? d.id,
-              parentId: data.parentId,
-              parentName: data.parentName,
-              parentEmail: data.parentEmail,
-              childId: data.childId,
-              childName: data.childName,
-              courseId: data.courseId,
-              courseTitle: data.courseTitle,
-              trainerId: data.trainerId,
-              trainerUserId: data.trainerUserId,
-              trainerName: data.trainerName,
-              address: data.address,
-              preferredSchedule: data.preferredSchedule,
-              phone: data.phone,
-              status: data.status,
-              paymentStatus: data.paymentStatus,
-              paymentMethod: data.paymentMethod,
-              amount: Number(data.amount),
-              progressPercent: Number(data.progressPercent),
-              completedSessions: Number(data.completedSessions),
-              totalSessions: Number(data.totalSessions),
-              trainerNotes: data.trainerNotes,
-              certificateNumber: data.certificateNumber,
-              createdAt: tsToIso(data.createdAt),
-              updatedAt: tsToIso(data.updatedAt),
-            };
-          })
+          sortByCreatedDesc(
+            snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: data.id ?? d.id,
+                parentId: data.parentId,
+                parentName: data.parentName,
+                parentEmail: data.parentEmail,
+                childId: data.childId,
+                childName: data.childName,
+                courseId: data.courseId,
+                courseTitle: data.courseTitle,
+                trainerId: data.trainerId,
+                trainerUserId: data.trainerUserId,
+                trainerName: data.trainerName,
+                address: data.address,
+                preferredSchedule: data.preferredSchedule,
+                phone: data.phone,
+                status: data.status,
+                paymentStatus: data.paymentStatus,
+                paymentMethod: data.paymentMethod,
+                amount: Number(data.amount),
+                progressPercent: Number(data.progressPercent),
+                completedSessions: Number(data.completedSessions),
+                totalSessions: Number(data.totalSessions),
+                trainerNotes: data.trainerNotes,
+                certificateNumber: data.certificateNumber,
+                createdAt: tsToIso(data.createdAt),
+                updatedAt: tsToIso(data.updatedAt),
+              };
+            })
+          )
         );
       },
       (error) => {
@@ -429,20 +509,22 @@ export function subscribeRoleCollections(
       sessionsQuery,
       (snap) => {
         callbacks.onSessions(
-          snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: data.id ?? d.id,
-              enrollmentId: data.enrollmentId,
-              parentId: data.parentId,
-              trainerId: data.trainerId,
-              sessionNumber: Number(data.sessionNumber),
-              scheduledDate: data.scheduledDate,
-              status: data.status,
-              summary: data.summary,
-              createdAt: tsToIso(data.createdAt),
-            };
-          })
+          sortSessionsAsc(
+            snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: data.id ?? d.id,
+                enrollmentId: data.enrollmentId,
+                parentId: data.parentId,
+                trainerId: data.trainerId,
+                sessionNumber: Number(data.sessionNumber),
+                scheduledDate: data.scheduledDate,
+                status: data.status,
+                summary: data.summary,
+                createdAt: tsToIso(data.createdAt),
+              };
+            })
+          )
         );
       },
       (error) => {
@@ -465,20 +547,22 @@ export function subscribeRoleCollections(
         certsQuery,
         (snap) => {
           callbacks.onCertificates(
-            snap.docs.map((d) => {
-              const data = d.data();
-              return {
-                certificateNumber: data.certificateNumber ?? d.id,
-                enrollmentId: data.enrollmentId,
-                parentId: data.parentId,
-                childName: data.childName,
-                courseTitle: data.courseTitle,
-                trainerName: data.trainerName,
-                issuedAtLabel: data.issuedAtLabel,
-                valid: Boolean(data.valid),
-                createdAt: tsToIso(data.createdAt),
-              };
-            })
+            sortCertificatesDesc(
+              snap.docs.map((d) => {
+                const data = d.data();
+                return {
+                  certificateNumber: data.certificateNumber ?? d.id,
+                  enrollmentId: data.enrollmentId,
+                  parentId: data.parentId,
+                  childName: data.childName,
+                  courseTitle: data.courseTitle,
+                  trainerName: data.trainerName,
+                  issuedAtLabel: data.issuedAtLabel,
+                  valid: Boolean(data.valid),
+                  createdAt: tsToIso(data.createdAt),
+                };
+              })
+            )
           );
         },
         (error) => {
@@ -497,17 +581,19 @@ export function subscribeRoleCollections(
       notifQuery,
       (snap) => {
         callbacks.onNotifications(
-          snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: data.id ?? d.id,
-              userId: data.userId,
-              title: data.title,
-              message: data.message,
-              read: Boolean(data.read),
-              createdAt: tsToIso(data.createdAt),
-            };
-          })
+          sortByCreatedDesc(
+            snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: data.id ?? d.id,
+                userId: data.userId,
+                title: data.title,
+                message: data.message,
+                read: Boolean(data.read),
+                createdAt: tsToIso(data.createdAt),
+              };
+            })
+          )
         );
       },
       (error) => {
@@ -525,20 +611,22 @@ export function subscribeRoleCollections(
         collection(db, trainersPath),
         (snap) => {
           callbacks.onTrainers(
-            snap.docs.map((d) => {
-              const data = d.data();
-              return {
-                id: data.id ?? d.id,
-                userId: data.userId,
-                fullName: data.fullName,
-                email: data.email,
-                phone: data.phone,
-                specialty: data.specialty,
-                cityZone: data.cityZone,
-                active: Boolean(data.active),
-                createdAt: tsToIso(data.createdAt),
-              };
-            })
+            sortByCreatedDesc(
+              snap.docs.map((d) => {
+                const data = d.data();
+                return {
+                  id: data.id ?? d.id,
+                  userId: data.userId,
+                  fullName: data.fullName,
+                  email: data.email,
+                  phone: data.phone,
+                  specialty: data.specialty,
+                  cityZone: data.cityZone,
+                  active: Boolean(data.active),
+                  createdAt: tsToIso(data.createdAt),
+                };
+              })
+            )
           );
         },
         (error) => {
@@ -556,23 +644,25 @@ export function subscribeRoleCollections(
           collection(db, appPath),
           (snap) => {
             onAppsCb(
-              snap.docs.map((d) => {
-                const data = d.data();
-                return {
-                  id: data.id ?? d.id,
-                  fullName: data.fullName,
-                  phone: data.phone,
-                  email: data.email,
-                  specialty: data.specialty,
-                  teachingTracks: data.teachingTracks,
-                  cityZone: data.cityZone,
-                  experience: data.experience,
-                  availability: data.availability,
-                  status: data.status as TeacherApplicationStatus,
-                  createdAt: tsToIso(data.createdAt),
-                  updatedAt: tsToIso(data.updatedAt),
-                };
-              })
+              sortByCreatedDesc(
+                snap.docs.map((d) => {
+                  const data = d.data();
+                  return {
+                    id: data.id ?? d.id,
+                    fullName: data.fullName,
+                    phone: data.phone,
+                    email: data.email,
+                    specialty: data.specialty,
+                    teachingTracks: data.teachingTracks,
+                    cityZone: data.cityZone,
+                    experience: data.experience,
+                    availability: data.availability,
+                    status: data.status as TeacherApplicationStatus,
+                    createdAt: tsToIso(data.createdAt),
+                    updatedAt: tsToIso(data.updatedAt),
+                  };
+                })
+              )
             );
           },
           (error) => {
@@ -979,10 +1069,11 @@ export async function saveCategoryDoc(category: Category): Promise<void> {
   const path = `categories/${category.id}`;
   try {
     const existing = await getDoc(doc(db, 'categories', category.id));
+    const desc = clampStr(category.description, 300);
     await setDoc(doc(db, 'categories', category.id), {
       id: clampStr(category.id, 128),
-      name: clampStr(category.name, 60),
-      ...(category.description ? { description: clampStr(category.description, 300) } : {}),
+      name: withMinStr(category.name, 2, 60, 'Catégorie'),
+      ...(desc ? { description: desc } : {}),
       active: Boolean(category.active),
       createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
     });
@@ -1006,8 +1097,8 @@ export async function saveSchoolLevelDoc(level: SchoolLevel): Promise<void> {
     const existing = await getDoc(doc(db, 'schoolLevels', level.id));
     await setDoc(doc(db, 'schoolLevels', level.id), {
       id: clampStr(level.id, 128),
-      name: clampStr(level.name, 60),
-      order: Math.max(0, Math.min(100, Number(level.order) || 0)),
+      name: withMinStr(level.name, 1, 60, 'Niveau'),
+      order: clampNum(level.order, 0, 100, 1),
       active: Boolean(level.active),
       createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
     });
@@ -1029,23 +1120,30 @@ export async function saveCourseDoc(course: Course): Promise<void> {
   const path = `courses/${course.id}`;
   try {
     const existing = await getDoc(doc(db, 'courses', course.id));
+    const minAge = clampNum(course.minAge, 3, 18, 10);
+    const maxAge = clampNum(course.maxAge, minAge, 20, Math.max(minAge, 20));
+    const allowedLevels: CourseLevel[] = ['Débutant', 'Intermédiaire', 'Avancé'];
+    const safeLevel: CourseLevel = allowedLevels.includes(course.level)
+      ? course.level
+      : 'Débutant';
+
     await setDoc(doc(db, 'courses', course.id), {
       id: clampStr(course.id, 128),
-      title: clampStr(course.title, 140),
-      category: clampStr(course.category, 60),
-      ageRange: clampStr(course.ageRange, 40),
-      minAge: course.minAge,
-      maxAge: course.maxAge,
-      level: course.level,
-      durationHours: course.durationHours,
-      sessionsCount: course.sessionsCount,
-      price: course.price,
+      title: withMinStr(course.title, 3, 140, 'Formation à domicile'),
+      category: withMinStr(course.category, 2, 60, 'Pédagogique'),
+      ageRange: withMinStr(course.ageRange, 3, 40, '5ème - Terminale'),
+      minAge,
+      maxAge,
+      level: safeLevel,
+      durationHours: clampNum(course.durationHours, 1, 500, 12),
+      sessionsCount: clampNum(course.sessionsCount, 1, 200, 8),
+      price: clampNum(course.price, 0, 10000000, 0),
       imageUrl: clampStr(course.imageUrl, 250000),
       shortDescription: clampStr(course.shortDescription, 300),
       description: clampStr(course.description, 2000),
-      objectives: course.objectives.slice(0, 12),
-      program: course.program.slice(0, 20),
-      active: course.active,
+      objectives: Array.isArray(course.objectives) ? course.objectives.slice(0, 12) : [],
+      program: Array.isArray(course.program) ? course.program.slice(0, 20) : [],
+      active: Boolean(course.active),
       createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
     });
   } catch (error) {
@@ -1066,15 +1164,26 @@ export async function saveTrainerDoc(trainer: Trainer): Promise<void> {
   const path = `trainers/${trainer.id}`;
   try {
     const existing = await getDoc(doc(db, 'trainers', trainer.id));
+    const safeFullName = withMinStr(trainer.fullName, 2, 120, 'Formateur');
+    const slug =
+      safeFullName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '.')
+        .replace(/(^\.|\.$)/g, '') || 'formateur';
+    const safeEmail = withMinStr(trainer.email, 3, 200, `${slug}@formateur.local`);
+    const safePhone = withMinStr(trainer.phone, 6, 30, '00000000');
+    const safeSpecialty = withMinStr(trainer.specialty, 2, 120, 'Soutien & Formation');
+    const safeCityZone = withMinStr(trainer.cityZone, 2, 120, 'À préciser');
+
     await setDoc(doc(db, 'trainers', trainer.id), {
       id: clampStr(trainer.id, 128),
       ...(trainer.userId ? { userId: clampStr(trainer.userId, 128) } : {}),
-      fullName: clampStr(trainer.fullName, 120),
-      email: clampStr(trainer.email, 200),
-      phone: clampStr(trainer.phone, 30),
-      specialty: clampStr(trainer.specialty, 120),
-      cityZone: clampStr(trainer.cityZone, 120),
-      active: trainer.active,
+      fullName: safeFullName,
+      email: safeEmail,
+      phone: safePhone,
+      specialty: safeSpecialty,
+      cityZone: safeCityZone,
+      active: Boolean(trainer.active),
       createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
     });
   } catch (error) {
@@ -1096,16 +1205,17 @@ export async function createTeacherApplicationDoc(
 ): Promise<void> {
   const path = `teacherApplications/${app.id}`;
   try {
+    const safeEmail = clampStr(app.email, 200);
     await setDoc(doc(db, 'teacherApplications', app.id), {
       id: clampStr(app.id, 128),
-      fullName: clampStr(app.fullName, 120),
-      phone: clampStr(app.phone, 30),
-      ...(app.email ? { email: clampStr(app.email, 200) } : {}),
-      specialty: clampStr(app.specialty, 120),
-      teachingTracks: clampStr(app.teachingTracks, 120),
-      cityZone: clampStr(app.cityZone, 120),
-      experience: clampStr(app.experience, 300),
-      availability: clampStr(app.availability, 200),
+      fullName: withMinStr(app.fullName, 2, 120, 'Candidat'),
+      phone: withMinStr(app.phone, 6, 30, '00000000'),
+      ...(safeEmail ? { email: safeEmail } : {}),
+      specialty: withMinStr(app.specialty, 2, 120, 'Soutien scolaire'),
+      teachingTracks: withMinStr(app.teachingTracks, 2, 120, 'Pédagogique'),
+      cityZone: withMinStr(app.cityZone, 2, 120, 'À préciser'),
+      experience: withMinStr(app.experience, 2, 300, 'Expérience à préciser'),
+      availability: withMinStr(app.availability, 2, 200, 'Flexible'),
       status: 'en_attente',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1167,8 +1277,8 @@ export async function saveSiteSettingsDoc(settings: SiteSettings): Promise<void>
   const path = 'settings/site';
   try {
     await setDoc(doc(db, 'settings', 'site'), {
-      siteName: clampStr(settings.siteName, 80),
-      slogan: clampStr(settings.slogan, 200),
+      siteName: withMinStr(settings.siteName, 2, 80, 'My Classroom'),
+      slogan: withMinStr(settings.slogan, 5, 200, 'La réussite scolaire et professionnelle à domicile'),
       logoUrl: clampStr(settings.logoUrl, 250000),
       heroSubtitle: clampStr(settings.heroSubtitle, 160),
       heroDescription: clampStr(settings.heroDescription, 500),
@@ -1177,11 +1287,11 @@ export async function saveSiteSettingsDoc(settings: SiteSettings): Promise<void>
       openingHours: clampStr(settings.openingHours, 160),
       directorName: clampStr(settings.directorName, 120),
       legalNotice: clampStr(settings.legalNotice, 300),
-      contactPhone: clampStr(settings.contactPhone, 30),
-      whatsappNumber: clampStr(settings.whatsappNumber, 30),
-      contactEmail: clampStr(settings.contactEmail, 200),
-      currency: clampStr(settings.currency, 16),
-      homeFee: Number(settings.homeFee),
+      contactPhone: withMinStr(settings.contactPhone, 6, 30, '+223 00 00 00 00'),
+      whatsappNumber: withMinStr(settings.whatsappNumber, 6, 30, '+223 00 00 00 00'),
+      contactEmail: withMinStr(settings.contactEmail, 3, 200, 'contact@myclassroom.fr'),
+      currency: withMinStr(settings.currency, 1, 16, 'FCFA'),
+      homeFee: clampNum(settings.homeFee, 0, 1000000, 0),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1205,11 +1315,15 @@ export async function seedInitialCoursesIfEmpty(
     getDoc(doc(db, 'settings', 'site')),
   ]);
 
-  // Once Firestore has been initialized (settings/site exists or catalog already populated),
-  // do not re-seed deleted courses/trainers automatically on subsequent logins.
+  // Once Firestore has been initialized (settings/site or any catalog/team doc exists),
+  // never re-seed or overwrite user-added/modified/deleted data after a git push or login.
   if (
     !options.forceMissing &&
-    (settingsSnap.exists() || !coursesSnap.empty || !catsSnap.empty)
+    (settingsSnap.exists() ||
+      !coursesSnap.empty ||
+      !catsSnap.empty ||
+      !levelsSnap.empty ||
+      !trainersSnap.empty)
   ) {
     return false;
   }

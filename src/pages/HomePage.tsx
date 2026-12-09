@@ -7,7 +7,6 @@ import { formatCurrency } from '../utils/businessRules';
 import { SafeImage } from '../components/ui/SafeImage';
 import { CourseSelectionBar } from '../components/ui/CourseSelectionBar';
 import {
-  EASE_PRO,
   MotionCardItem,
   MotionCounter,
   MotionPage,
@@ -53,12 +52,9 @@ export function HomePage() {
             Nos formations
           </h1>
         </MotionSplitHeading>
-        <motion.span
+        <span
           aria-hidden="true"
-          initial={{ scaleX: 0 }}
-          animate={{ scaleX: 1 }}
-          transition={{ duration: 0.65, ease: EASE_PRO, delay: 0.1 }}
-          className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-28 origin-left bg-gradient-to-r from-[#1E3A8A] via-[#F97316] to-transparent rounded-full"
+          className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-28 bg-gradient-to-r from-[#1E3A8A] via-[#F97316] to-transparent rounded-full"
         />
 
         <div

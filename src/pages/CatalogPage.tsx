@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, Clock, Plus, Search, X } from 'lucide-react';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../store/useAppStore';
 import { filterCourses, formatCurrency } from '../utils/businessRules';
 import { SafeImage } from '../components/ui/SafeImage';
 import { CourseSelectionBar } from '../components/ui/CourseSelectionBar';
 import {
-  EASE_PRO,
   MotionCardItem,
   MotionCounter,
   MotionPage,
@@ -187,12 +186,7 @@ export function CatalogPage() {
 
       {/* Uniform Grid */}
       {filtered.length === 0 ? (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.96, y: 10 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.28, ease: EASE_PRO }}
-          className="rounded-2xl border border-slate-200 bg-white p-10 text-center space-y-3"
-        >
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center space-y-3">
           <p className="font-display text-base font-semibold text-slate-900">
             {search.trim()
               ? `Aucune formation trouvée pour « ${search.trim()} »`
@@ -207,13 +201,12 @@ export function CatalogPage() {
               Réinitialiser les filtres
             </button>
           )}
-        </motion.div>
+        </div>
       ) : (
-        <LayoutGroup>
-          <MotionStaggerList
-            key={category}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch"
-          >
+        <MotionStaggerList
+          key={category}
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch"
+        >
             {filtered.map((course) => (
               <MotionCardItem
                 key={course.id}
@@ -328,7 +321,6 @@ export function CatalogPage() {
             </MotionCardItem>
           ))}
           </MotionStaggerList>
-        </LayoutGroup>
       )}
       <CourseSelectionBar />
     </MotionPage>

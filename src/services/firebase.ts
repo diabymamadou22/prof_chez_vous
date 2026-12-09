@@ -7,8 +7,7 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   setLogLevel,
   type Firestore,
 } from 'firebase/firestore';
@@ -21,14 +20,12 @@ const app = initializeApp(firebaseConfig);
 // real permission & API errors are surfaced explicitly via handleFirestoreError().
 setLogLevel('silent');
 
-function createPersistentFirestore(): Firestore {
+function createFirestoreClient(): Firestore {
   try {
     return initializeFirestore(
       app,
       {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
+        localCache: memoryLocalCache(),
         experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
@@ -38,7 +35,7 @@ function createPersistentFirestore(): Firestore {
   }
 }
 
-export const db = createPersistentFirestore();
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -53,18 +50,6 @@ if (typeof window !== 'undefined' && typeof navigator !== 'undefined') {
   window.addEventListener('online', () => {
     void enableNetwork(db).catch(() => {});
   });
-  window.addEventListener('pageshow', () => {
-    if (navigator.onLine) {
-      void enableNetwork(db).catch(() => {});
-    }
-  });
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void enableNetwork(db).catch(() => {});
-      }
-    });
-  }
 }
 
 export enum OperationType {
@@ -139,7 +124,7 @@ export function handleFirestoreError(
 async function testConnection() {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
-    await getDocFromServer(doc(db, 'settings', 'site'));
+    await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (
       error instanceof Error &&

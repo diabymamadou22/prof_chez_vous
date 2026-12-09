@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { RefreshCw, WifiOff } from 'lucide-react';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { useAppStore } from '../../store/useAppStore';
@@ -6,6 +7,7 @@ export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
   const pendingSyncCount = useAppStore((s) => s.pendingSyncCount);
   const syncOfflineQueue = useAppStore((s) => s.syncOfflineQueue);
+  const [syncing, setSyncing] = useState(false);
 
   if (isOnline && pendingSyncCount === 0) return null;
 
@@ -18,7 +20,7 @@ export function OfflineIndicator() {
         <WifiOff className="w-4 h-4 text-orange-400 shrink-0" aria-hidden="true" />
         <span className="truncate sm:whitespace-normal">
           Hors ligne
-          {pendingSyncCount > 0 ? ` · ${pendingSyncCount} en attente` : ' · Catalogue actif'}
+          {pendingSyncCount > 0 ? ` · ${pendingSyncCount} en attente` : ' · Mode hors ligne actif'}
         </span>
       </div>
     );
@@ -32,11 +34,19 @@ export function OfflineIndicator() {
       <span className="tabular-nums">{pendingSyncCount} en attente</span>
       <button
         type="button"
-        onClick={() => void syncOfflineQueue()}
-        className="inline-flex items-center gap-1 rounded-lg bg-[#F97316] hover:bg-orange-600 px-2.5 py-1 text-xs font-semibold text-white transition-colors"
+        disabled={syncing}
+        onClick={async () => {
+          setSyncing(true);
+          try {
+            await syncOfflineQueue();
+          } finally {
+            setSyncing(false);
+          }
+        }}
+        className="inline-flex items-center gap-1 rounded-lg bg-[#F97316] hover:bg-orange-600 disabled:opacity-60 px-2.5 py-1 text-xs font-semibold text-white transition-colors"
       >
-        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-        <span>Synchroniser</span>
+        <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+        <span>{syncing ? 'Sync...' : 'Synchroniser'}</span>
       </button>
     </div>
   );

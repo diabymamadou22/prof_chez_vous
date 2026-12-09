@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   Bar,
   BarChart,
@@ -24,19 +23,16 @@ import {
   FileSpreadsheet,
   FolderTree,
   GraduationCap,
-  KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
+  Mail,
   Pencil,
   Plus,
   Search,
   Settings,
   Shield,
   Trash2,
-  User,
-  UserCheck,
-  UserPlus,
   Users,
   X,
   XCircle,
@@ -61,12 +57,9 @@ import { ContactActions } from '../components/ui/ContactActions';
 import { ImageDropImporter } from '../components/ui/ImageDropImporter';
 import { generateCertificatePdf } from '../utils/pdfCertificate';
 import {
-  EASE_PRO,
   MotionCounter,
   MotionModal,
   MotionPage,
-  SPRING_CARD,
-  SPRING_TAB,
 } from '../components/ui/MotionPrimitives';
 import type {
   AppUser,
@@ -90,11 +83,8 @@ import type {
 
 type AdminTab =
   | 'overview'
-  | 'people'
   | 'enrollments'
-  | 'teacher_apps'
   | 'courses'
-  | 'taxonomy'
   | 'trainers'
   | 'certificates'
   | 'settings';
@@ -109,8 +99,6 @@ const ROLE_LABELS: Record<UserRole, string> = {
 
 export function AdminDashboardPage() {
   const user = useAppStore((s) => s.user);
-  const adminToken = useAppStore((s) => s.adminToken);
-  const adminUsername = useAppStore((s) => s.adminUsername);
   const isLiveFirebase = useAppStore((s) => s.isLiveFirebase);
   const registeredUsers = useAppStore((s) => s.registeredUsers);
   const children = useAppStore((s) => s.children);
@@ -124,9 +112,8 @@ export function AdminDashboardPage() {
   const certificates = useAppStore((s) => s.certificates);
   const settings = useAppStore((s) => s.settings);
 
-  const loginAdminWithCredentials = useAppStore((s) => s.loginAdminWithCredentials);
+  const loginWithEmail = useAppStore((s) => s.loginWithEmail);
   const loginWithGoogle = useAppStore((s) => s.loginWithGoogle);
-  const adminUpdateCredentials = useAppStore((s) => s.adminUpdateCredentials);
   const adminUpdateEnrollment = useAppStore((s) => s.adminUpdateEnrollment);
   const adminEditEnrollment = useAppStore((s) => s.adminEditEnrollment);
   const adminDeleteEnrollment = useAppStore((s) => s.adminDeleteEnrollment);
@@ -160,10 +147,13 @@ export function AdminDashboardPage() {
   const logout = useAppStore((s) => s.logout);
 
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [enrollSubTab, setEnrollSubTab] = useState<'dossiers' | 'clients'>('dossiers');
+  const [courseSubTab, setCourseSubTab] = useState<'list' | 'taxonomy'>('list');
+  const [trainerSubTab, setTrainerSubTab] = useState<'team' | 'apps'>('team');
 
-  // Inline admin login gate state
-  const [loginUsername, setLoginUsername] = useState('');
-  const [loginCode, setLoginCode] = useState('');
+  // Inline Firebase admin login gate state
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [showGateCode, setShowGateCode] = useState(false);
   const [gateBusy, setGateBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -198,10 +188,13 @@ export function AdminDashboardPage() {
   const [teacherAppFilter, setTeacherAppFilter] = useState<TeacherApplicationStatus | 'tous'>('tous');
   const [editingTeacherApp, setEditingTeacherApp] = useState<TeacherApplication | null>(null);
 
-  // Course modal state
+  // Course modal & 1-click inline quick-add state
   const [editingCourse, setEditingCourse] = useState<Partial<Course> | null>(null);
   const [objectivesText, setObjectivesText] = useState('');
   const [programText, setProgramText] = useState('');
+  const [quickCourseTitle, setQuickCourseTitle] = useState('');
+  const [quickCourseCategory, setQuickCourseCategory] = useState('');
+  const [quickCoursePrice, setQuickCoursePrice] = useState('45000');
 
   // Category & School level modal + quick inline add states
   const [editingCategory, setEditingCategory] = useState<Partial<Category> | null>(null);
@@ -209,8 +202,12 @@ export function AdminDashboardPage() {
   const [quickCategoryName, setQuickCategoryName] = useState('');
   const [quickLevelName, setQuickLevelName] = useState('');
 
-  // Trainer & Certificate edit modals
+  // Trainer modal & 1-click inline quick-add state
   const [newTrainer, setNewTrainer] = useState<Partial<Trainer> | null>(null);
+  const [quickTrainerName, setQuickTrainerName] = useState('');
+  const [quickTrainerPhone, setQuickTrainerPhone] = useState('');
+  const [quickTrainerSpecialty, setQuickTrainerSpecialty] = useState('');
+  const [quickTrainerZone, setQuickTrainerZone] = useState('');
   const [editingCertificate, setEditingCertificate] = useState<CertificateRecord | null>(null);
 
   // Reusable delete confirmation state
@@ -226,17 +223,6 @@ export function AdminDashboardPage() {
   useEffect(() => {
     setSettingsDraft(settings);
   }, [settings]);
-
-  // Admin credentials draft inside Settings tab
-  const [credUsername, setCredUsername] = useState(adminUsername || user?.displayName || '');
-  const [credNewLogin, setCredNewLogin] = useState('');
-  const [credConfirmLogin, setCredConfirmLogin] = useState('');
-  const [showCredLogin, setShowCredLogin] = useState(false);
-  const [credSaving, setCredSaving] = useState(false);
-
-  useEffect(() => {
-    setCredUsername(adminUsername || user?.displayName || '');
-  }, [adminUsername, user?.displayName]);
 
   const metrics = useMemo(() => computeAdminMetrics(enrollments), [enrollments]);
   const filteredEnrollments = useMemo(
@@ -313,85 +299,82 @@ export function AdminDashboardPage() {
             </button>
           </div>
 
-          <div className="relative my-3.5 flex items-center">
-            <div className="flex-grow border-t border-slate-200" />
-            <span className="mx-2.5 text-[11px] font-medium text-slate-400">
-              ou accès local
-            </span>
-            <div className="flex-grow border-t border-slate-200" />
-          </div>
-
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setGateBusy(true);
-              await loginAdminWithCredentials(loginUsername, loginCode);
-              setGateBusy(false);
-            }}
-            className="space-y-2.5"
-          >
-            <div>
-              <label htmlFor="gate-user" className="block text-xs font-medium text-slate-700 mb-0.5">
-                Nom d’utilisateur
-              </label>
-              <div className="relative">
-                <User
-                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-                <input
-                  id="gate-user"
-                  required
-                  type="text"
-                  autoComplete="username"
-                  value={loginUsername}
-                  onChange={(e) => setLoginUsername(e.target.value)}
-                  placeholder="Nom d’utilisateur"
-                  className="w-full rounded-xl border border-slate-200 pl-9 pr-3 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="gate-code" className="block text-xs font-medium text-slate-700 mb-0.5">
-                Login
-              </label>
-              <div className="relative">
-                <Lock
-                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-                <input
-                  id="gate-code"
-                  required
-                  type={showGateCode ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  value={loginCode}
-                  onChange={(e) => setLoginCode(e.target.value)}
-                  placeholder="•••••"
-                  className="w-full rounded-xl border border-slate-200 pl-9 pr-10 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowGateCode((prev) => !prev)}
-                  aria-label={showGateCode ? 'Masquer le login' : 'Afficher le login'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-                >
-                  {showGateCode ? (
-                    <EyeOff className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <Eye className="w-4 h-4" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={gateBusy || googleBusy}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 py-2 text-sm font-semibold text-slate-800 min-h-[38px]"
+          <details className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+            <summary className="cursor-pointer select-none text-xs font-semibold text-slate-600">
+              Connexion par e-mail & mot de passe (Firebase)
+            </summary>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setGateBusy(true);
+                await loginWithEmail(loginEmail.trim(), loginPassword);
+                setGateBusy(false);
+              }}
+              className="space-y-2.5 mt-2.5 pt-2.5 border-t border-slate-200"
             >
-              {gateBusy ? 'Vérification...' : 'Se connecter'}
-            </button>
-          </form>
+              <div>
+                <label htmlFor="gate-email" className="block text-xs font-medium text-slate-700 mb-0.5">
+                  E-mail administrateur
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="gate-email"
+                    required
+                    type="email"
+                    autoComplete="email"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="admin@exemple.com"
+                    className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="gate-code" className="block text-xs font-medium text-slate-700 mb-0.5">
+                  Mot de passe
+                </label>
+                <div className="relative">
+                  <Lock
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="gate-code"
+                    required
+                    type={showGateCode ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••"
+                    className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-10 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGateCode((prev) => !prev)}
+                    aria-label={showGateCode ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                  >
+                    {showGateCode ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={gateBusy || googleBusy}
+                className="w-full rounded-xl border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-60 py-2 text-sm font-semibold text-slate-800 min-h-[38px]"
+              >
+                {gateBusy ? 'Connexion...' : 'Se connecter'}
+              </button>
+            </form>
+          </details>
         </div>
       </MotionPage>
     );
@@ -445,17 +428,18 @@ export function AdminDashboardPage() {
     });
   };
 
-  const openNewTrainerModal = () => {
-    setNewTrainer({
-      id: `trainer_${Date.now()}`,
-      fullName: '',
-      email: '',
-      phone: '',
-      specialty: '',
-      cityZone: '',
-      active: true,
-      createdAt: new Date().toISOString(),
-    });
+  const pickPresetImageForCategory = (categoryName: string): string => {
+    const lower = categoryName.toLowerCase();
+    if (lower.includes('professionnel') || lower.includes('info') || lower.includes('web')) {
+      return COURSE_IMAGE_PRESETS[3]?.url || COURSE_IMAGE_PRESETS[0].url;
+    }
+    if (lower.includes('anglais') || lower.includes('langue')) {
+      return COURSE_IMAGE_PRESETS[2]?.url || COURSE_IMAGE_PRESETS[0].url;
+    }
+    if (lower.includes('physique') || lower.includes('science') || lower.includes('chimie')) {
+      return COURSE_IMAGE_PRESETS[1]?.url || COURSE_IMAGE_PRESETS[0].url;
+    }
+    return COURSE_IMAGE_PRESETS[0].url;
   };
 
   const handleExportCsv = () => {
@@ -471,18 +455,15 @@ export function AdminDashboardPage() {
 
   const tabs: { id: AdminTab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'overview', label: 'Vue d’ensemble', icon: LayoutDashboard },
-    { id: 'people', label: 'Personnes inscrites', icon: UserCheck },
-    { id: 'enrollments', label: 'Inscriptions', icon: FileSpreadsheet },
+    { id: 'enrollments', label: `Inscriptions (${enrollments.length})`, icon: FileSpreadsheet },
+    { id: 'courses', label: `Formations (${courses.length})`, icon: BookOpen },
     {
-      id: 'teacher_apps',
-      label: pendingTeacherApps > 0 ? `Demandes enseignants (${pendingTeacherApps})` : 'Demandes enseignants',
-      icon: GraduationCap,
+      id: 'trainers',
+      label: pendingTeacherApps > 0 ? `Formateurs (${pendingTeacherApps}!)` : `Formateurs (${trainers.length})`,
+      icon: Users,
     },
-    { id: 'courses', label: 'Formations & Prix', icon: BookOpen },
-    { id: 'taxonomy', label: 'Catégories & Classes', icon: FolderTree },
-    { id: 'trainers', label: 'Formateurs', icon: Users },
-    { id: 'certificates', label: 'Certificats', icon: Award },
-    { id: 'settings', label: 'Infos Plateforme', icon: Settings },
+    { id: 'certificates', label: `Certificats (${certificates.length})`, icon: Award },
+    { id: 'settings', label: 'Paramètres', icon: Settings },
   ];
 
   return (
@@ -494,23 +475,6 @@ export function AdminDashboardPage() {
         </h1>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {isLiveFirebase ? (
-            <button
-              type="button"
-              onClick={() => void adminSeedFirebaseCatalog()}
-              className="rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] min-h-[32px]"
-            >
-              Synchroniser catalogue
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void loginWithGoogle()}
-              className="rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 px-2.5 py-1 text-xs font-semibold text-[#F97316] min-h-[32px]"
-            >
-              Activer sync temps réel (Google)
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void logout()}
@@ -522,7 +486,7 @@ export function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* Navigation Tabs with Sliding Spring Highlight */}
+      {/* Navigation Tabs (Instant Switch, Zero Delay) */}
       <nav aria-label="Sections administration" className="mt-2 flex overflow-x-auto no-scrollbar gap-1 pb-0.5">
         {tabs.map((item) => {
           const Icon = item.icon;
@@ -532,55 +496,34 @@ export function AdminDashboardPage() {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`relative inline-flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[34px] ${
                 active
-                  ? 'text-white'
+                  ? 'bg-[#1E3A8A] text-white shadow-sm'
                   : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {active && (
-                <motion.span
-                  layoutId="admin-active-tab"
-                  transition={SPRING_TAB}
-                  className="absolute inset-0 rounded-xl bg-[#1E3A8A] shadow-sm"
-                />
-              )}
-              <Icon className="relative z-10 w-3.5 h-3.5" aria-hidden="true" />
-              <span className="relative z-10">{item.label}</span>
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{item.label}</span>
             </button>
           );
         })}
       </nav>
 
-      <AnimatePresence mode="wait">
-      <motion.div
-        key={tab}
-        initial={{ opacity: 0, y: 10, filter: 'blur(2px)' }}
-        animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-        exit={{ opacity: 0, y: -6, filter: 'blur(2px)' }}
-        transition={{ duration: 0.22, ease: EASE_PRO }}
-      >
-
+      <div>
       {/* TAB 1: OVERVIEW */}
       {tab === 'overview' && (
         <div className="mt-2 space-y-2.5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-            <motion.div
-              whileHover={{ y: -4, transition: SPRING_CARD }}
-              className="card-pro rounded-xl border border-slate-200 bg-white p-2.5"
-            >
-              <p className="text-[11px] font-medium text-slate-500">Personnes inscrites</p>
+            <div className="card-pro rounded-xl border border-slate-200 bg-white p-2.5">
+              <p className="text-[11px] font-medium text-slate-500">Clients inscrits</p>
               <p className="font-display text-xl font-bold text-[#1E3A8A] tabular-nums leading-tight mt-0.5">
                 <MotionCounter value={allRegistered.length} />
               </p>
               <p className="text-[11px] text-slate-500 tabular-nums">
                 {children.length} élève(s) · {metrics.totalEnrollments} dossier(s)
               </p>
-            </motion.div>
-            <motion.div
-              whileHover={{ y: -4, transition: SPRING_CARD }}
-              className="card-pro rounded-xl border border-slate-200 bg-white p-2.5"
-            >
+            </div>
+            <div className="card-pro rounded-xl border border-slate-200 bg-white p-2.5">
               <p className="text-[11px] font-medium text-slate-500">Inscriptions du jour</p>
               <p className="font-display text-xl font-bold text-[#F97316] tabular-nums leading-tight mt-0.5">
                 <MotionCounter value={metrics.todayEnrollments} />
@@ -588,11 +531,8 @@ export function AdminDashboardPage() {
               <p className="text-[11px] text-slate-500 tabular-nums">
                 {metrics.pendingCount} en attente
               </p>
-            </motion.div>
-            <motion.div
-              whileHover={{ y: -4, transition: SPRING_CARD }}
-              className="card-pro rounded-xl border border-slate-200 bg-white p-2.5"
-            >
+            </div>
+            <div className="card-pro rounded-xl border border-slate-200 bg-white p-2.5">
               <p className="text-[11px] font-medium text-slate-500">Revenus confirmés</p>
               <p className="font-display text-lg font-bold text-emerald-700 tabular-nums leading-tight mt-0.5">
                 <MotionCounter
@@ -603,11 +543,8 @@ export function AdminDashboardPage() {
               <p className="text-[11px] text-slate-500 tabular-nums">
                 {metrics.completedCount} certifiée(s)
               </p>
-            </motion.div>
-            <motion.div
-              whileHover={{ y: -4, transition: SPRING_CARD }}
-              className="card-pro rounded-xl border border-slate-200 bg-white p-2.5"
-            >
+            </div>
+            <div className="card-pro rounded-xl border border-slate-200 bg-white p-2.5">
               <p className="text-[11px] font-medium text-slate-500">Formations</p>
               <p className="font-display text-xl font-bold text-slate-900 tabular-nums leading-tight mt-0.5">
                 <MotionCounter value={courses.length} />
@@ -616,43 +553,7 @@ export function AdminDashboardPage() {
                 {categories.filter((c) => c.active).length} catégories ·{' '}
                 {schoolLevels.filter((l) => l.active).length} classes
               </p>
-            </motion.div>
-          </div>
-
-          {/* Streamlined Quick Actions Bar */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => openCourseModal()}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#F97316] hover:bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white min-h-[34px]"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Nouvelle formation</span>
-            </button>
-            <button
-              type="button"
-              onClick={openQuickEnrollModal}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white min-h-[34px]"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Nouvelle inscription</span>
-            </button>
-            <button
-              type="button"
-              onClick={openNewTrainerModal}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 min-h-[34px]"
-            >
-              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Nouveau formateur</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('taxonomy')}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 min-h-[34px]"
-            >
-              <FolderTree className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Catégories & Classes</span>
-            </button>
+            </div>
           </div>
 
           {pendingTeacherApps > 0 && (
@@ -660,12 +561,15 @@ export function AdminDashboardPage() {
               <div className="flex items-center gap-2">
                 <GraduationCap className="w-4 h-4 text-amber-800 shrink-0" aria-hidden="true" />
                 <p className="text-xs font-medium text-amber-950">
-                  <strong className="tabular-nums">{pendingTeacherApps}</strong> demande(s) d’enseignant en attente de prise de contact et validation.
+                  <strong className="tabular-nums">{pendingTeacherApps}</strong> demande(s) d’enseignant en attente de validation.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setTab('teacher_apps')}
+                onClick={() => {
+                  setTab('trainers');
+                  setTrainerSubTab('apps');
+                }}
                 className="rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap self-start sm:self-auto min-h-[32px]"
               >
                 Voir les demandes
@@ -740,131 +644,350 @@ export function AdminDashboardPage() {
         </div>
       )}
 
-      {/* TAB 2: ALL REGISTERED PEOPLE */}
-      {tab === 'people' && (
+      {/* TAB 2: ENROLLMENTS + REGISTERED CLIENTS */}
+      {tab === 'enrollments' && (
         <div className="mt-2 space-y-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-2 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-              <input
-                type="text"
-                aria-label="Rechercher une personne inscrite"
-                value={peopleSearch}
-                onChange={(e) => setPeopleSearch(e.target.value)}
-                placeholder="Rechercher nom, téléphone, email, quartier ou élève..."
-                className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
-              />
-            </div>
-            <select
-              aria-label="Filtrer par rôle"
-              value={peopleRoleFilter}
-              onChange={(e) => setPeopleRoleFilter(e.target.value as UserRole | 'tous')}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white min-h-[36px]"
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setEnrollSubTab('dossiers')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                enrollSubTab === 'dossiers'
+                  ? 'bg-[#1E3A8A] text-white'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              <option value="tous">Tous ({allRegistered.length})</option>
-              <option value="parent">Parents</option>
-              <option value="formateur">Formateurs</option>
-              <option value="admin">Admins</option>
-            </select>
+              Dossiers ({enrollments.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setEnrollSubTab('clients')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                enrollSubTab === 'clients'
+                  ? 'bg-[#1E3A8A] text-white'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Clients & Élèves ({allRegistered.length})
+            </button>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[840px]">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="py-2 px-3">Personne</th>
-                  <th className="py-2 px-3">Téléphone & Contact</th>
-                  <th className="py-2 px-3">Rôle</th>
-                  <th className="py-2 px-3">Apprenants</th>
-                  <th className="py-2 px-3 text-right">Dossiers</th>
-                  <th className="py-2 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredPeople.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-500">
-                      Aucune personne trouvée.
-                    </td>
-                  </tr>
+          {enrollSubTab === 'dossiers' && (
+            <>
+              <div className="rounded-xl border border-slate-200 bg-white p-2 flex flex-col lg:flex-row gap-2 items-stretch lg:items-center justify-between">
+                <div className="flex flex-1 flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    <input
+                      type="text"
+                      aria-label="Rechercher un parent, enfant, quartier ou formation"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Rechercher élève, parent, formation, quartier..."
+                      className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
+                    />
+                  </div>
+                  <select
+                    aria-label="Filtrer par statut"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as EnrollmentStatus | 'tous')}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white min-h-[36px]"
+                  >
+                    <option value="tous">Tous statuts</option>
+                    <option value="en_attente">En attente</option>
+                    <option value="confirmee">Confirmée</option>
+                    <option value="en_cours">En cours</option>
+                    <option value="terminee">Terminée</option>
+                    <option value="refusee">Refusée</option>
+                  </select>
+                  <select
+                    aria-label="Trier les inscriptions"
+                    value={sortBy}
+                    onChange={(e) =>
+                      setSortBy(
+                        e.target.value as 'date_desc' | 'date_asc' | 'amount_desc' | 'child_asc'
+                      )
+                    }
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white min-h-[36px]"
+                  >
+                    <option value="date_desc">Plus récentes</option>
+                    <option value="date_asc">Plus anciennes</option>
+                    <option value="amount_desc">Montant décroissant</option>
+                    <option value="child_asc">Nom (A-Z)</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={openQuickEnrollModal}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#F97316] hover:bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap min-h-[36px]"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Ajouter</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap min-h-[36px]"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Mobile Enrollment Cards */}
+              <div className="md:hidden space-y-2">
+                {filteredEnrollments.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-sm text-slate-500">
+                    Aucune inscription trouvée.
+                  </div>
                 ) : (
-                  filteredPeople.map((entry) => {
-                    const personPhone = entry.user.phone || entry.enrollments[0]?.phone;
-                    return (
-                      <tr key={entry.user.uid} className="hover:bg-slate-50/70 align-middle">
+                  filteredEnrollments.map((enr) => (
+                    <div key={enr.id} className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 text-sm truncate">{enr.childName}</p>
+                          <p className="text-xs text-slate-500 truncate">{enr.parentName} · {enr.courseTitle}</p>
+                        </div>
+                        <span className="font-semibold text-xs text-[#1E3A8A] tabular-nums shrink-0">
+                          {formatCurrency(enr.amount, settings.currency)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono text-slate-700">{enr.phone}</span>
+                        <ContactActions
+                          phone={enr.phone}
+                          contactName={enr.parentName}
+                          defaultMessage={`Bonjour ${enr.parentName}, concernant l'inscription de ${enr.childName} (${enr.courseTitle}) sur ${settings.siteName}.`}
+                          compact
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          aria-label={`Changer le statut pour ${enr.childName}`}
+                          value={enr.status}
+                          onChange={(e) =>
+                            void adminUpdateEnrollment(enr.id, {
+                              status: e.target.value as EnrollmentStatus,
+                            })
+                          }
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium"
+                        >
+                          <option value="en_attente">En attente</option>
+                          <option value="confirmee">Confirmée</option>
+                          <option value="en_cours">En cours</option>
+                          <option value="terminee">Terminée</option>
+                          <option value="refusee">Refusée</option>
+                        </select>
+                        <select
+                          aria-label={`Assigner un formateur à ${enr.childName}`}
+                          value={enr.trainerId || ''}
+                          onChange={(e) =>
+                            void adminUpdateEnrollment(enr.id, { trainerId: e.target.value })
+                          }
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium"
+                        >
+                          <option value="">Non assigné</option>
+                          {trainers
+                            .filter((t) => t.active)
+                            .map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.fullName}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                        <select
+                          aria-label={`Statut de paiement pour ${enr.childName}`}
+                          value={enr.paymentStatus}
+                          onChange={(e) =>
+                            void adminUpdateEnrollment(enr.id, {
+                              paymentStatus: e.target.value as PaymentStatus,
+                            })
+                          }
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium"
+                        >
+                          <option value="en_attente">Paiement: En attente</option>
+                          <option value="paye">Paiement: Payé</option>
+                          <option value="echoue">Paiement: Échoué</option>
+                        </select>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedEnrollment(enr)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                          >
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Fiche</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Modifier l’inscription de ${enr.childName}`}
+                            onClick={() => setEditingEnrollment({ ...enr })}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-700"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Supprimer l’inscription de ${enr.childName}`}
+                            onClick={() =>
+                              setConfirmDelete({
+                                title: 'Supprimer cette inscription ?',
+                                description: `L’inscription de "${enr.childName}" (${enr.courseTitle}) et ses séances associées seront supprimées.`,
+                                onConfirm: async () => {
+                                  await adminDeleteEnrollment(enr.id);
+                                },
+                              })
+                            }
+                            className="rounded-lg border border-red-200 p-1.5 text-red-700"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Desktop Enrollments Table */}
+              <div className="hidden md:block rounded-xl border border-slate-200 bg-white overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[960px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-2 px-3">Apprenant</th>
+                      <th className="py-2 px-3">Téléphone & Contact</th>
+                      <th className="py-2 px-3">Formation</th>
+                      <th className="py-2 px-3">Statut</th>
+                      <th className="py-2 px-3">Formateur</th>
+                      <th className="py-2 px-3">Paiement</th>
+                      <th className="py-2 px-3 text-right">Montant</th>
+                      <th className="py-2 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {filteredEnrollments.map((enr) => (
+                      <tr key={enr.id} className="hover:bg-slate-50/70 align-middle">
                         <td className="py-2 px-3">
                           <p className="font-semibold text-slate-900 text-sm leading-tight">
-                            {entry.user.displayName}
+                            {enr.childName}
                           </p>
-                          <p className="text-[11px] text-slate-500 truncate max-w-[180px]">
-                            {entry.user.address || entry.enrollments[0]?.address || entry.user.email}
+                          <p className="text-[11px] text-slate-500 truncate max-w-[160px]">
+                            {enr.parentName}
                           </p>
                         </td>
                         <td className="py-2 px-3">
                           <div className="flex items-center gap-2 whitespace-nowrap">
                             <span className="font-mono text-xs font-medium text-slate-800">
-                              {personPhone || '—'}
+                              {enr.phone}
                             </span>
-                            {personPhone && (
-                              <ContactActions
-                                phone={personPhone}
-                                contactName={entry.user.displayName}
-                                defaultMessage={`Bonjour ${entry.user.displayName}, nous vous contactons depuis ${settings.siteName}.`}
-                                compact
-                              />
-                            )}
+                            <ContactActions
+                              phone={enr.phone}
+                              contactName={enr.parentName}
+                              defaultMessage={`Bonjour ${enr.parentName}, concernant l'inscription de ${enr.childName} (${enr.courseTitle}) sur ${settings.siteName}.`}
+                              compact
+                            />
                           </div>
                         </td>
                         <td className="py-2 px-3">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">
-                            <Lock className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                            <span>{ROLE_LABELS[entry.user.role]}</span>
-                          </span>
+                          <p className="font-medium text-slate-800 max-w-[180px] truncate">
+                            {enr.courseTitle}
+                          </p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {enr.completedSessions}/{enr.totalSessions} · {enr.progressPercent}%
+                          </p>
                         </td>
-                        <td className="py-2 px-3 max-w-[200px]">
-                          {entry.children.length === 0 ? (
-                            <span className="text-slate-400">—</span>
-                          ) : (
-                            <p className="text-slate-800 truncate">
-                              {entry.children
-                                .map((ch) => `${ch.firstName} ${ch.lastName} (${ch.schoolLevel})`)
-                                .join(', ')}
-                            </p>
-                          )}
+                        <td className="py-2 px-3">
+                          <select
+                            aria-label={`Changer le statut pour ${enr.childName}`}
+                            value={enr.status}
+                            onChange={(e) =>
+                              void adminUpdateEnrollment(enr.id, {
+                                status: e.target.value as EnrollmentStatus,
+                              })
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium"
+                          >
+                            <option value="en_attente">En attente</option>
+                            <option value="confirmee">Confirmée</option>
+                            <option value="en_cours">En cours</option>
+                            <option value="terminee">Terminée</option>
+                            <option value="refusee">Refusée</option>
+                          </select>
                         </td>
-                        <td className="py-2 px-3 text-right tabular-nums whitespace-nowrap">
-                          <span className="font-semibold text-[#1E3A8A]">
-                            {formatCurrency(entry.totalSpent, settings.currency)}
-                          </span>
-                          <span className="text-slate-400"> · {entry.enrollments.length}</span>
+                        <td className="py-2 px-3">
+                          <select
+                            aria-label={`Assigner un formateur à ${enr.childName}`}
+                            value={enr.trainerId || ''}
+                            onChange={(e) => {
+                              void adminUpdateEnrollment(enr.id, { trainerId: e.target.value });
+                            }}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium max-w-[180px]"
+                          >
+                            <option value="">Non assigné</option>
+                            {trainers
+                              .filter((t) => t.active)
+                              .map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.fullName}
+                                </option>
+                              ))}
+                          </select>
                         </td>
-                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                        <td className="py-2 px-3">
+                          <select
+                            aria-label={`Statut de paiement pour ${enr.childName}`}
+                            value={enr.paymentStatus}
+                            onChange={(e) =>
+                              void adminUpdateEnrollment(enr.id, {
+                                paymentStatus: e.target.value as PaymentStatus,
+                              })
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium"
+                          >
+                            <option value="en_attente">En attente</option>
+                            <option value="paye">Payé</option>
+                            <option value="echoue">Échoué</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-3 text-right font-semibold text-[#1E3A8A] tabular-nums whitespace-nowrap">
+                          {formatCurrency(enr.amount, settings.currency)}
+                        </td>
+                        <td className="py-2 px-3 text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
-                              onClick={() => setSelectedPerson(entry)}
+                              onClick={() => setSelectedEnrollment(enr)}
+                              aria-label={`Voir la fiche de ${enr.childName}`}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                             >
                               <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Profil</span>
+                              <span>Fiche</span>
                             </button>
                             <button
                               type="button"
-                              aria-label={`Modifier ${entry.user.displayName}`}
-                              onClick={() => setEditingUser({ ...entry.user })}
+                              aria-label={`Modifier l’inscription de ${enr.childName}`}
+                              onClick={() => setEditingEnrollment({ ...enr })}
                               className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100"
                             >
                               <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
-                              aria-label={`Supprimer ${entry.user.displayName}`}
+                              aria-label={`Supprimer l’inscription de ${enr.childName}`}
                               onClick={() =>
                                 setConfirmDelete({
-                                  title: 'Supprimer cet utilisateur ?',
-                                  description: `Voulez-vous supprimer définitivement "${entry.user.displayName}" (${entry.user.email}) ?`,
+                                  title: 'Supprimer cette inscription ?',
+                                  description: `L’inscription de "${enr.childName}" (${enr.courseTitle}) et ses séances associées seront supprimées.`,
                                   onConfirm: async () => {
-                                    await adminDeleteUser(entry.user.uid);
+                                    await adminDeleteEnrollment(enr.id);
                                   },
                                 })
                               }
@@ -875,211 +998,593 @@ export function AdminDashboardPage() {
                           </div>
                         </td>
                       </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {enrollSubTab === 'clients' && (
+            <>
+              <div className="rounded-xl border border-slate-200 bg-white p-2 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                  <input
+                    type="text"
+                    aria-label="Rechercher une personne inscrite"
+                    value={peopleSearch}
+                    onChange={(e) => setPeopleSearch(e.target.value)}
+                    placeholder="Rechercher nom, téléphone, email, quartier ou élève..."
+                    className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
+                  />
+                </div>
+                <select
+                  aria-label="Filtrer par rôle"
+                  value={peopleRoleFilter}
+                  onChange={(e) => setPeopleRoleFilter(e.target.value as UserRole | 'tous')}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white min-h-[36px]"
+                >
+                  <option value="tous">Tous ({allRegistered.length})</option>
+                  <option value="parent">Parents</option>
+                  <option value="formateur">Formateurs</option>
+                  <option value="admin">Admins</option>
+                </select>
+              </div>
+
+              {/* Mobile Clients Cards */}
+              <div className="md:hidden space-y-2">
+                {filteredPeople.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-sm text-slate-500">
+                    Aucune personne trouvée.
+                  </div>
+                ) : (
+                  filteredPeople.map((entry) => {
+                    const personPhone = entry.user.phone || entry.enrollments[0]?.phone;
+                    return (
+                      <div key={entry.user.uid} className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 text-sm truncate">
+                              {entry.user.displayName}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">
+                              {ROLE_LABELS[entry.user.role]} · {entry.user.address || entry.enrollments[0]?.address || entry.user.email}
+                            </p>
+                          </div>
+                          <span className="font-semibold text-xs text-[#1E3A8A] tabular-nums shrink-0">
+                            {formatCurrency(entry.totalSpent, settings.currency)}
+                          </span>
+                        </div>
+                        {personPhone && (
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono text-slate-700">{personPhone}</span>
+                            <ContactActions
+                              phone={personPhone}
+                              contactName={entry.user.displayName}
+                              defaultMessage={`Bonjour ${entry.user.displayName}, nous vous contactons depuis ${settings.siteName}.`}
+                              compact
+                            />
+                          </div>
+                        )}
+                        <div className="flex items-center justify-end gap-1 pt-1.5 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPerson(entry)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                          >
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Profil</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Modifier ${entry.user.displayName}`}
+                            onClick={() => setEditingUser({ ...entry.user })}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-700"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Supprimer ${entry.user.displayName}`}
+                            onClick={() =>
+                              setConfirmDelete({
+                                title: 'Supprimer cet utilisateur ?',
+                                description: `Voulez-vous supprimer définitivement "${entry.user.displayName}" (${entry.user.email}) ?`,
+                                onConfirm: async () => {
+                                  await adminDeleteUser(entry.user.uid);
+                                },
+                              })
+                            }
+                            className="rounded-lg border border-red-200 p-1.5 text-red-700"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
                     );
                   })
                 )}
-              </tbody>
-            </table>
-          </div>
+              </div>
+
+              {/* Desktop Clients Table */}
+              <div className="hidden md:block rounded-xl border border-slate-200 bg-white overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[840px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-2 px-3">Personne</th>
+                      <th className="py-2 px-3">Téléphone & Contact</th>
+                      <th className="py-2 px-3">Rôle</th>
+                      <th className="py-2 px-3">Apprenants</th>
+                      <th className="py-2 px-3 text-right">Dossiers</th>
+                      <th className="py-2 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {filteredPeople.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-500">
+                          Aucune personne trouvée.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredPeople.map((entry) => {
+                        const personPhone = entry.user.phone || entry.enrollments[0]?.phone;
+                        return (
+                          <tr key={entry.user.uid} className="hover:bg-slate-50/70 align-middle">
+                            <td className="py-2 px-3">
+                              <p className="font-semibold text-slate-900 text-sm leading-tight">
+                                {entry.user.displayName}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate max-w-[180px]">
+                                {entry.user.address || entry.enrollments[0]?.address || entry.user.email}
+                              </p>
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="flex items-center gap-2 whitespace-nowrap">
+                                <span className="font-mono text-xs font-medium text-slate-800">
+                                  {personPhone || '—'}
+                                </span>
+                                {personPhone && (
+                                  <ContactActions
+                                    phone={personPhone}
+                                    contactName={entry.user.displayName}
+                                    defaultMessage={`Bonjour ${entry.user.displayName}, nous vous contactons depuis ${settings.siteName}.`}
+                                    compact
+                                  />
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3">
+                              <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">
+                                <Lock className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                                <span>{ROLE_LABELS[entry.user.role]}</span>
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 max-w-[200px]">
+                              {entry.children.length === 0 ? (
+                                <span className="text-slate-400">—</span>
+                              ) : (
+                                <p className="text-slate-800 truncate">
+                                  {entry.children
+                                    .map((ch) => `${ch.firstName} ${ch.lastName} (${ch.schoolLevel})`)
+                                    .join(', ')}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right tabular-nums whitespace-nowrap">
+                              <span className="font-semibold text-[#1E3A8A]">
+                                {formatCurrency(entry.totalSpent, settings.currency)}
+                              </span>
+                              <span className="text-slate-400"> · {entry.enrollments.length}</span>
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedPerson(entry)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                >
+                                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Profil</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Modifier ${entry.user.displayName}`}
+                                  onClick={() => setEditingUser({ ...entry.user })}
+                                  className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Supprimer ${entry.user.displayName}`}
+                                  onClick={() =>
+                                    setConfirmDelete({
+                                      title: 'Supprimer cet utilisateur ?',
+                                      description: `Voulez-vous supprimer définitivement "${entry.user.displayName}" (${entry.user.email}) ?`,
+                                      onConfirm: async () => {
+                                        await adminDeleteUser(entry.user.uid);
+                                      },
+                                    })
+                                  }
+                                  className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* TAB 3: ENROLLMENTS */}
-      {tab === 'enrollments' && (
+      {/* TAB 3: COURSES + CATEGORIES & CLASSES */}
+      {tab === 'courses' && (
         <div className="mt-2 space-y-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-2 flex flex-col lg:flex-row gap-2 items-stretch lg:items-center justify-between">
-            <div className="flex flex-1 flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                <input
-                  type="text"
-                  aria-label="Rechercher un parent, enfant, quartier ou formation"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Rechercher élève, parent, formation, quartier..."
-                  className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-sm focus:border-[#1E3A8A] focus:outline-none min-h-[36px]"
-                />
-              </div>
-              <select
-                aria-label="Filtrer par statut"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as EnrollmentStatus | 'tous')}
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white min-h-[36px]"
-              >
-                <option value="tous">Tous statuts</option>
-                <option value="en_attente">En attente</option>
-                <option value="confirmee">Confirmée</option>
-                <option value="en_cours">En cours</option>
-                <option value="terminee">Terminée</option>
-                <option value="refusee">Refusée</option>
-              </select>
-              <select
-                aria-label="Trier les inscriptions"
-                value={sortBy}
-                onChange={(e) =>
-                  setSortBy(
-                    e.target.value as 'date_desc' | 'date_asc' | 'amount_desc' | 'child_asc'
-                  )
-                }
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white min-h-[36px]"
-              >
-                <option value="date_desc">Plus récentes</option>
-                <option value="date_asc">Plus anciennes</option>
-                <option value="amount_desc">Montant décroissant</option>
-                <option value="child_asc">Nom (A-Z)</option>
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={openQuickEnrollModal}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#F97316] hover:bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap min-h-[36px]"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Ajouter</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap min-h-[36px]"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>CSV</span>
-              </button>
-            </div>
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setCourseSubTab('list')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                courseSubTab === 'list'
+                  ? 'bg-[#1E3A8A] text-white'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Formations ({courses.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCourseSubTab('taxonomy')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                courseSubTab === 'taxonomy'
+                  ? 'bg-[#1E3A8A] text-white'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Catégories & Classes ({categories.length + sortedLevels.length})
+            </button>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[960px]">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="py-2 px-3">Apprenant</th>
-                  <th className="py-2 px-3">Téléphone & Contact</th>
-                  <th className="py-2 px-3">Formation</th>
-                  <th className="py-2 px-3">Statut</th>
-                  <th className="py-2 px-3">Formateur</th>
-                  <th className="py-2 px-3">Paiement</th>
-                  <th className="py-2 px-3 text-right">Montant</th>
-                  <th className="py-2 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredEnrollments.map((enr) => (
-                  <tr key={enr.id} className="hover:bg-slate-50/70 align-middle">
-                    <td className="py-2 px-3">
-                      <p className="font-semibold text-slate-900 text-sm leading-tight">
-                        {enr.childName}
-                      </p>
-                      <p className="text-[11px] text-slate-500 truncate max-w-[160px]">
-                        {enr.parentName}
-                      </p>
-                    </td>
-                    <td className="py-2 px-3">
-                      <div className="flex items-center gap-2 whitespace-nowrap">
-                        <span className="font-mono text-xs font-medium text-slate-800">
-                          {enr.phone}
-                        </span>
-                        <ContactActions
-                          phone={enr.phone}
-                          contactName={enr.parentName}
-                          defaultMessage={`Bonjour ${enr.parentName}, concernant l'inscription de ${enr.childName} (${enr.courseTitle}) sur ${settings.siteName}.`}
-                          compact
+          {courseSubTab === 'list' && (
+            <div className="space-y-2.5">
+              {/* Instant 1-Click Quick Course Bar */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const title = quickCourseTitle.trim();
+                  if (title.length < 3) return;
+                  const chosenCat =
+                    quickCourseCategory || categories.find((c) => c.active)?.name || 'Pédagogique';
+                  const isPro = chosenCat.toLowerCase().includes('professionnel');
+                  const ageRange = isPro ? 'Tout public (Pro)' : '5ème - Terminale';
+                  const { minAge, maxAge } = inferCourseAgeBounds(chosenCat, ageRange);
+                  const parsedPrice = Math.max(0, Number(quickCoursePrice) || 0);
+                  const desc = `Formation ${title} (${chosenCat}) à domicile avec accompagnement personnalisé.`;
+                  const ok = await adminSaveCourse({
+                    id: `course_${Date.now()}`,
+                    title,
+                    category: chosenCat,
+                    ageRange,
+                    minAge,
+                    maxAge,
+                    level: 'Débutant',
+                    durationHours: 12,
+                    sessionsCount: 8,
+                    price: parsedPrice,
+                    imageUrl: pickPresetImageForCategory(chosenCat),
+                    shortDescription: deriveShortDescription(desc, 280),
+                    description: desc,
+                    objectives: ['Maîtriser les bases pratiques à domicile', 'Réaliser un projet final'],
+                    program: [
+                      'Séances 1-2 : Découverte et bases essentielles',
+                      'Séances 3-5 : Pratique guidée et exercices',
+                      'Séances 6-8 : Projet final et évaluation',
+                    ],
+                    active: true,
+                    createdAt: new Date().toISOString(),
+                  });
+                  if (ok) setQuickCourseTitle('');
+                }}
+                className="rounded-xl border border-slate-200 bg-white p-2.5 flex flex-col md:flex-row gap-2 items-stretch md:items-center"
+              >
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={140}
+                  aria-label="Titre de la formation rapide"
+                  placeholder="Ajout rapide (ex : Anglais Parlé, Excel Avancé...)"
+                  value={quickCourseTitle}
+                  onChange={(e) => setQuickCourseTitle(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[36px]"
+                />
+                <div className="flex flex-wrap sm:flex-nowrap gap-1.5">
+                  <select
+                    aria-label="Catégorie de la formation rapide"
+                    value={quickCourseCategory || categories.find((c) => c.active)?.name || 'Pédagogique'}
+                    onChange={(e) => setQuickCourseCategory(e.target.value)}
+                    className="flex-1 sm:w-44 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm bg-white min-h-[36px]"
+                  >
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.name}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000000}
+                    aria-label={`Prix en ${settings.currency}`}
+                    value={quickCoursePrice}
+                    onChange={(e) => setQuickCoursePrice(e.target.value)}
+                    className="w-28 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-semibold text-[#1E3A8A] min-h-[36px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={quickCourseTitle.trim().length < 3}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#F97316] hover:bg-orange-600 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white min-h-[36px] shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Ajouter</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openCourseModal()}
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 min-h-[36px] shrink-0"
+                  >
+                    Complet
+                  </button>
+                </div>
+              </form>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {courses.map((course) => (
+                  <div
+                    key={course.id}
+                    className="rounded-xl border border-slate-200 bg-white p-3 flex items-start justify-between gap-2.5"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="w-12 h-12 rounded-lg overflow-hidden bg-slate-100 shrink-0">
+                        <SafeImage
+                          src={course.imageUrl}
+                          alt={course.title}
+                          className="w-full h-full object-cover"
+                          fallbackTitle={course.title}
                         />
                       </div>
-                    </td>
-                    <td className="py-2 px-3">
-                      <p className="font-medium text-slate-800 max-w-[180px] truncate">
-                        {enr.courseTitle}
-                      </p>
-                      <p className="text-[11px] text-slate-500 tabular-nums">
-                        {enr.completedSessions}/{enr.totalSessions} · {enr.progressPercent}%
-                      </p>
-                    </td>
-                    <td className="py-2 px-3">
-                      <select
-                        aria-label={`Changer le statut pour ${enr.childName}`}
-                        value={enr.status}
-                        onChange={(e) =>
-                          void adminUpdateEnrollment(enr.id, {
-                            status: e.target.value as EnrollmentStatus,
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-[#F97316] leading-tight">
+                          {course.category} · {course.ageRange} · {course.level} ·{' '}
+                          {course.active ? 'Visible' : 'Masquée'}
+                        </p>
+                        <h3 className="font-display text-sm font-bold text-slate-900 truncate leading-tight mt-0.5">
+                          {course.title}
+                        </h3>
+                        <p className="text-xs font-semibold text-[#1E3A8A] tabular-nums mt-0.5">
+                          {formatCurrency(course.price, settings.currency)} · {course.durationHours}h (
+                          {course.sessionsCount} séances)
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={course.active ? `Masquer ${course.title}` : `Publier ${course.title}`}
+                        title={course.active ? 'Masquer du catalogue' : 'Rendre visible'}
+                        onClick={() => void adminSaveCourse({ ...course, active: !course.active })}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                      >
+                        {course.active ? (
+                          <Eye className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCourseModal(course)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Modifier
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Supprimer ${course.title}`}
+                        onClick={() =>
+                          setConfirmDelete({
+                            title: 'Supprimer cette formation ?',
+                            description: `Voulez-vous supprimer définitivement la formation "${course.title}" du catalogue ?`,
+                            onConfirm: async () => {
+                              await adminDeleteCourse(course.id);
+                            },
                           })
                         }
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium"
+                        className="rounded-lg border border-red-200 p-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
                       >
-                        <option value="en_attente">En attente</option>
-                        <option value="confirmee">Confirmée</option>
-                        <option value="en_cours">En cours</option>
-                        <option value="terminee">Terminée</option>
-                        <option value="refusee">Refusée</option>
-                      </select>
-                    </td>
-                    <td className="py-2 px-3">
-                      <select
-                        aria-label={`Assigner un formateur à ${enr.childName}`}
-                        value={enr.trainerId || ''}
-                        onChange={(e) => {
-                          void adminUpdateEnrollment(enr.id, { trainerId: e.target.value });
-                        }}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium max-w-[180px]"
-                      >
-                        <option value="">Non assigné</option>
-                        {trainers
-                          .filter((t) => t.active)
-                          .map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.fullName}
-                            </option>
-                          ))}
-                      </select>
-                    </td>
-                    <td className="py-2 px-3">
-                      <select
-                        aria-label={`Statut de paiement pour ${enr.childName}`}
-                        value={enr.paymentStatus}
-                        onChange={(e) =>
-                          void adminUpdateEnrollment(enr.id, {
-                            paymentStatus: e.target.value as PaymentStatus,
-                          })
-                        }
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium"
-                      >
-                        <option value="en_attente">En attente</option>
-                        <option value="paye">Payé</option>
-                        <option value="echoue">Échoué</option>
-                      </select>
-                    </td>
-                    <td className="py-2 px-3 text-right font-semibold text-[#1E3A8A] tabular-nums whitespace-nowrap">
-                      {formatCurrency(enr.amount, settings.currency)}
-                    </td>
-                    <td className="py-2 px-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-1">
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {courseSubTab === 'taxonomy' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+              {/* Categories Section (Single Inline Quick Add) */}
+              <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3 space-y-2">
+                <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-1.5">
+                  <FolderTree className="w-4 h-4 text-[#F97316]" aria-hidden="true" />
+                  <span>Catégories ({categories.length})</span>
+                </h2>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const name = quickCategoryName.trim();
+                    if (name.length < 2) return;
+                    const ok = await adminSaveCategory({
+                      id: `cat_${Date.now()}`,
+                      name,
+                      description: '',
+                      active: true,
+                      createdAt: new Date().toISOString(),
+                    });
+                    if (ok) setQuickCategoryName('');
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    aria-label="Ajout rapide d’une catégorie"
+                    placeholder="Nouvelle catégorie (ex : Langues, Musique...)"
+                    minLength={2}
+                    maxLength={60}
+                    value={quickCategoryName}
+                    onChange={(e) => setQuickCategoryName(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm min-h-[36px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={quickCategoryName.trim().length < 2}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#F97316] hover:bg-orange-600 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white min-h-[36px] shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Ajouter</span>
+                  </button>
+                </form>
+
+                <div className="divide-y divide-slate-100">
+                  {categories.map((cat) => {
+                    const count = courses.filter((c) => c.category === cat.name).length;
+                    return (
+                      <div key={cat.id} className="py-1.5 flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-semibold text-slate-900 text-xs sm:text-sm">{cat.name}</p>
+                            <span className="text-[11px] text-slate-500 tabular-nums">
+                              · {count} formation(s) · {cat.active ? 'Active' : 'Masquée'}
+                            </span>
+                          </div>
+                          {cat.description && (
+                            <p className="text-[11px] text-slate-500">{cat.description}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`Modifier catégorie ${cat.name}`}
+                            onClick={() => setEditingCategory(cat)}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Supprimer catégorie ${cat.name}`}
+                            onClick={() =>
+                              setConfirmDelete({
+                                title: 'Supprimer cette catégorie ?',
+                                description: `La catégorie "${cat.name}" sera supprimée.`,
+                                onConfirm: async () => {
+                                  await adminDeleteCategory(cat.id);
+                                },
+                              })
+                            }
+                            className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* School Levels / Classes Section (Single Inline Quick Add) */}
+              <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3 space-y-2">
+                <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-1.5">
+                  <GraduationCap className="w-4 h-4 text-[#1E3A8A]" aria-hidden="true" />
+                  <span>Classes & Niveaux ({sortedLevels.length})</span>
+                </h2>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const name = quickLevelName.trim();
+                    if (!name) return;
+                    const ok = await adminSaveSchoolLevel({
+                      id: `lvl_${Date.now()}`,
+                      name,
+                      order: Math.min(100, sortedLevels.length + 1),
+                      active: true,
+                      createdAt: new Date().toISOString(),
+                    });
+                    if (ok) setQuickLevelName('');
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    aria-label="Ajout rapide d’une classe"
+                    placeholder="Nouvelle classe (ex : 4ème, 3ème, Licence...)"
+                    minLength={1}
+                    maxLength={60}
+                    value={quickLevelName}
+                    onChange={(e) => setQuickLevelName(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm min-h-[36px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!quickLevelName.trim()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white min-h-[36px] shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Ajouter</span>
+                  </button>
+                </form>
+
+                <div className="divide-y divide-slate-100">
+                  {sortedLevels.map((lvl) => (
+                    <div key={lvl.id} className="py-1.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-slate-900 text-xs sm:text-sm">
+                          {lvl.name}{' '}
+                          <span className="text-[11px] font-normal text-slate-500 tabular-nums">
+                            · Ordre {lvl.order} · {lvl.active ? 'Active' : 'Masquée'}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setSelectedEnrollment(enr)}
-                          aria-label={`Voir la fiche de ${enr.childName}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Fiche</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Modifier l’inscription de ${enr.childName}`}
-                          onClick={() => setEditingEnrollment({ ...enr })}
-                          className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100"
+                          aria-label={`Modifier classe ${lvl.name}`}
+                          onClick={() => setEditingLevel(lvl)}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50"
                         >
                           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          aria-label={`Supprimer l’inscription de ${enr.childName}`}
+                          aria-label={`Supprimer classe ${lvl.name}`}
                           onClick={() =>
                             setConfirmDelete({
-                              title: 'Supprimer cette inscription ?',
-                              description: `L’inscription de "${enr.childName}" (${enr.courseTitle}) et ses séances associées seront supprimées.`,
+                              title: 'Supprimer cette classe ?',
+                              description: `La classe "${lvl.name}" sera supprimée.`,
                               onConfirm: async () => {
-                                await adminDeleteEnrollment(enr.id);
+                                await adminDeleteSchoolLevel(lvl.id);
                               },
                             })
                           }
@@ -1088,105 +1593,281 @@ export function AdminDashboardPage() {
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* TAB 3B: TEACHER APPLICATIONS (SELF-REGISTERED ON SITE) */}
-      {tab === 'teacher_apps' && (
+      {/* TAB 4: TRAINERS + TEACHER APPLICATIONS */}
+      {tab === 'trainers' && (
         <div className="mt-2 space-y-2">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h2 className="font-display text-base font-bold text-slate-900">
-              Candidatures enseignants ({teacherApplications.length})
-            </h2>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: 'tous', label: `Toutes (${teacherApplications.length})` },
-                  {
-                    id: 'en_attente',
-                    label: `En attente (${teacherApplications.filter((a) => a.status === 'en_attente').length})`,
-                  },
-                  {
-                    id: 'acceptee',
-                    label: `Acceptées (${teacherApplications.filter((a) => a.status === 'acceptee').length})`,
-                  },
-                  {
-                    id: 'refusee',
-                    label: `Refusées (${teacherApplications.filter((a) => a.status === 'refusee').length})`,
-                  },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTeacherAppFilter(opt.id)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors min-h-[32px] ${
-                    teacherAppFilter === opt.id
-                      ? 'bg-[#1E3A8A] text-white'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setTrainerSubTab('team')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                trainerSubTab === 'team'
+                  ? 'bg-[#1E3A8A] text-white'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Équipe ({trainers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrainerSubTab('apps')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                trainerSubTab === 'apps'
+                  ? 'bg-[#1E3A8A] text-white'
+                  : 'text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Candidatures ({teacherApplications.length}
+              {pendingTeacherApps > 0 ? ` · ${pendingTeacherApps} en attente` : ''})
+            </button>
           </div>
 
-          {filteredTeacherApps.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-sm text-slate-500">
-              Aucune candidature d’enseignant dans cette catégorie.
-            </div>
-          ) : (
-            <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[860px]">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-2 px-3">Candidat & Spécialité</th>
-                    <th className="py-2 px-3">Téléphone & Contact</th>
-                    <th className="py-2 px-3">Zone & Dispos</th>
-                    <th className="py-2 px-3">Expérience</th>
-                    <th className="py-2 px-3">Statut</th>
-                    <th className="py-2 px-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {filteredTeacherApps.map((app) => {
-                    const contactMessage = `Bonjour ${app.fullName}, suite à votre candidature d'enseignant sur ${settings.siteName} (${app.specialty}), nous souhaitons échanger avec vous.`;
-                    const statusLabel =
-                      app.status === 'acceptee'
-                        ? 'Acceptée'
-                        : app.status === 'refusee'
-                          ? 'Refusée'
-                          : 'En attente';
-                    const statusColor =
-                      app.status === 'acceptee'
-                        ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
-                        : app.status === 'refusee'
-                          ? 'text-red-800 bg-red-50 border-red-200'
-                          : 'text-amber-800 bg-amber-50 border-amber-200';
+          {trainerSubTab === 'team' && (
+            <div className="space-y-2.5">
+              {/* Instant 1-Click Quick Trainer Bar */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const fullName = quickTrainerName.trim();
+                  const phone = quickTrainerPhone.trim();
+                  if (fullName.length < 2 || phone.length < 6) return;
+                  const slug =
+                    fullName
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '.')
+                      .replace(/(^\.|\.$)/g, '') || 'formateur';
+                  const ok = await adminSaveTrainer({
+                    id: `trainer_${Date.now()}`,
+                    fullName,
+                    email: `${slug}.${Date.now().toString().slice(-4)}@formateur.local`,
+                    phone,
+                    specialty: quickTrainerSpecialty.trim() || 'Soutien & Formation',
+                    cityZone: quickTrainerZone.trim() || 'À préciser',
+                    active: true,
+                    createdAt: new Date().toISOString(),
+                  });
+                  if (ok) {
+                    setQuickTrainerName('');
+                    setQuickTrainerPhone('');
+                    setQuickTrainerSpecialty('');
+                    setQuickTrainerZone('');
+                  }
+                }}
+                className="rounded-xl border border-slate-200 bg-white p-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 items-center"
+              >
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  aria-label="Nom complet du formateur"
+                  placeholder="Nom complet *"
+                  value={quickTrainerName}
+                  onChange={(e) => setQuickTrainerName(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[36px]"
+                />
+                <input
+                  type="tel"
+                  required
+                  minLength={6}
+                  maxLength={30}
+                  aria-label="Téléphone du formateur"
+                  placeholder="Téléphone *"
+                  value={quickTrainerPhone}
+                  onChange={(e) => setQuickTrainerPhone(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[36px]"
+                />
+                <input
+                  type="text"
+                  maxLength={120}
+                  aria-label="Spécialité du formateur"
+                  placeholder="Spécialité (ex : Maths)"
+                  value={quickTrainerSpecialty}
+                  onChange={(e) => setQuickTrainerSpecialty(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[36px]"
+                />
+                <input
+                  type="text"
+                  maxLength={120}
+                  aria-label="Secteur géographique"
+                  placeholder="Zone / Quartier"
+                  value={quickTrainerZone}
+                  onChange={(e) => setQuickTrainerZone(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm min-h-[36px]"
+                />
+                <button
+                  type="submit"
+                  disabled={quickTrainerName.trim().length < 2 || quickTrainerPhone.trim().length < 6}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white min-h-[36px]"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ajouter</span>
+                </button>
+              </form>
 
-                    return (
-                      <tr key={app.id} className="hover:bg-slate-50/70 align-middle">
-                        <td className="py-2 px-3 max-w-[230px]">
-                          <p className="font-semibold text-slate-900 text-sm leading-tight truncate">
-                            {app.fullName}
-                          </p>
-                          <p className="text-[11px] font-semibold text-[#F97316] truncate">
-                            {app.specialty}
-                          </p>
-                          <p className="text-[11px] text-slate-500 truncate">{app.teachingTracks}</p>
-                        </td>
-                        <td className="py-2 px-3">
-                          <div className="flex items-center gap-2 whitespace-nowrap">
-                            <span className="font-mono text-xs font-medium text-[#1E3A8A]">
-                              {app.phone}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 items-stretch">
+                {trainers.map((t) => {
+                  const assigned = enrollments.filter(
+                    (e) => e.trainerId === t.id || e.trainerName === t.fullName
+                  );
+                  return (
+                    <div
+                      key={t.id}
+                      className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col justify-between gap-2"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h3 className="font-display text-sm font-bold text-slate-900 leading-tight truncate">
+                              {t.fullName}
+                            </h3>
+                            <p className="text-xs text-[#F97316] font-medium truncate">{t.specialty}</p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Modifier formateur ${t.fullName}`}
+                              onClick={() => setNewTrainer({ ...t })}
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void adminToggleTrainerActive(t.id)}
+                              className={`rounded-lg px-2 py-0.5 text-xs font-semibold ${
+                                t.active
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+                              }`}
+                            >
+                              {t.active ? 'Actif' : 'Inactif'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Supprimer formateur ${t.fullName}`}
+                              onClick={() =>
+                                setConfirmDelete({
+                                  title: 'Supprimer ce formateur ?',
+                                  description: `Voulez-vous supprimer définitivement le formateur "${t.fullName}" ?`,
+                                  onConfirm: async () => {
+                                    await adminDeleteTrainer(t.id);
+                                  },
+                                })
+                              }
+                              className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="text-xs text-slate-600 space-y-1">
+                          <p className="truncate">{t.cityZone}</p>
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <span className="font-mono font-medium text-slate-800 truncate">
+                              {t.phone}
                             </span>
+                            <ContactActions
+                              phone={t.phone}
+                              contactName={t.fullName}
+                              defaultMessage={`Bonjour ${t.fullName}, message de l'administration ${settings.siteName}.`}
+                              compact
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="pt-2 border-t border-slate-100 text-xs font-medium text-slate-600 tabular-nums">
+                        {assigned.length} élève(s) suivi(s)
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {trainerSubTab === 'apps' && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'tous', label: `Toutes (${teacherApplications.length})` },
+                    {
+                      id: 'en_attente',
+                      label: `En attente (${teacherApplications.filter((a) => a.status === 'en_attente').length})`,
+                    },
+                    {
+                      id: 'acceptee',
+                      label: `Acceptées (${teacherApplications.filter((a) => a.status === 'acceptee').length})`,
+                    },
+                    {
+                      id: 'refusee',
+                      label: `Refusées (${teacherApplications.filter((a) => a.status === 'refusee').length})`,
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTeacherAppFilter(opt.id)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors min-h-[32px] ${
+                      teacherAppFilter === opt.id
+                        ? 'bg-[#1E3A8A] text-white'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {filteredTeacherApps.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-sm text-slate-500">
+                  Aucune candidature d’enseignant dans cette catégorie.
+                </div>
+              ) : (
+                <>
+                  {/* Mobile Teacher Applications Cards */}
+                  <div className="md:hidden space-y-2">
+                    {filteredTeacherApps.map((app) => {
+                      const contactMessage = `Bonjour ${app.fullName}, suite à votre candidature d'enseignant sur ${settings.siteName} (${app.specialty}), nous souhaitons échanger avec vous.`;
+                      const statusLabel =
+                        app.status === 'acceptee'
+                          ? 'Acceptée'
+                          : app.status === 'refusee'
+                            ? 'Refusée'
+                            : 'En attente';
+                      const statusColor =
+                        app.status === 'acceptee'
+                          ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                          : app.status === 'refusee'
+                            ? 'text-red-800 bg-red-50 border-red-200'
+                            : 'text-amber-800 bg-amber-50 border-amber-200';
+                      return (
+                        <div key={app.id} className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 text-sm truncate">{app.fullName}</p>
+                              <p className="text-xs font-semibold text-[#F97316] truncate">{app.specialty}</p>
+                              <p className="text-[11px] text-slate-500 truncate">{app.cityZone} · {app.availability}</p>
+                            </div>
+                            <span className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold shrink-0 ${statusColor}`}>
+                              {statusLabel}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono text-[#1E3A8A]">{app.phone}</span>
                             <ContactActions
                               phone={app.phone}
                               contactName={app.fullName}
@@ -1194,35 +1875,12 @@ export function AdminDashboardPage() {
                               compact
                             />
                           </div>
-                          {app.email && (
-                            <p className="text-[11px] text-slate-500 truncate max-w-[190px] mt-0.5">
-                              {app.email}
-                            </p>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 max-w-[180px]">
-                          <p className="font-medium text-slate-800 truncate">{app.cityZone}</p>
-                          <p className="text-[11px] text-slate-500 truncate">{app.availability}</p>
-                        </td>
-                        <td className="py-2 px-3 max-w-[200px]">
-                          <p className="text-slate-700 line-clamp-2 leading-snug" title={app.experience}>
-                            {app.experience}
-                          </p>
-                        </td>
-                        <td className="py-2 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusColor}`}
-                          >
-                            {statusLabel}
-                          </span>
-                        </td>
-                        <td className="py-2 px-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1">
+                          <div className="flex flex-wrap items-center justify-end gap-1 pt-1.5 border-t border-slate-100">
                             {app.status !== 'acceptee' && (
                               <button
                                 type="button"
                                 onClick={() => void adminAcceptTeacherApplication(app.id)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-2 py-1 text-xs font-semibold text-white transition-colors"
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#1E3A8A] px-2.5 py-1 text-xs font-semibold text-white"
                               >
                                 <Check className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>Accepter</span>
@@ -1231,9 +1889,8 @@ export function AdminDashboardPage() {
                             {app.status === 'en_attente' && (
                               <button
                                 type="button"
-                                aria-label={`Refuser candidature de ${app.fullName}`}
                                 onClick={() => void adminRejectTeacherApplication(app.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 hover:bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 transition-colors"
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700"
                               >
                                 <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>Refuser</span>
@@ -1243,7 +1900,7 @@ export function AdminDashboardPage() {
                               type="button"
                               aria-label={`Modifier candidature de ${app.fullName}`}
                               onClick={() => setEditingTeacherApp({ ...app })}
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100"
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-700"
                             >
                               <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
@@ -1259,424 +1916,149 @@ export function AdminDashboardPage() {
                                   },
                                 })
                               }
-                              className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
+                              className="rounded-lg border border-red-200 p-1.5 text-red-700"
                             >
                               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Teacher Applications Table */}
+                  <div className="hidden md:block rounded-xl border border-slate-200 bg-white overflow-x-auto">
+                    <table className="w-full text-left border-collapse min-w-[860px]">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                          <th className="py-2 px-3">Candidat & Spécialité</th>
+                          <th className="py-2 px-3">Téléphone & Contact</th>
+                          <th className="py-2 px-3">Zone & Dispos</th>
+                          <th className="py-2 px-3">Expérience</th>
+                          <th className="py-2 px-3">Statut</th>
+                          <th className="py-2 px-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {filteredTeacherApps.map((app) => {
+                          const contactMessage = `Bonjour ${app.fullName}, suite à votre candidature d'enseignant sur ${settings.siteName} (${app.specialty}), nous souhaitons échanger avec vous.`;
+                          const statusLabel =
+                            app.status === 'acceptee'
+                              ? 'Acceptée'
+                              : app.status === 'refusee'
+                                ? 'Refusée'
+                                : 'En attente';
+                          const statusColor =
+                            app.status === 'acceptee'
+                              ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                              : app.status === 'refusee'
+                                ? 'text-red-800 bg-red-50 border-red-200'
+                                : 'text-amber-800 bg-amber-50 border-amber-200';
+
+                          return (
+                            <tr key={app.id} className="hover:bg-slate-50/70 align-middle">
+                              <td className="py-2 px-3 max-w-[230px]">
+                                <p className="font-semibold text-slate-900 text-sm leading-tight truncate">
+                                  {app.fullName}
+                                </p>
+                                <p className="text-[11px] font-semibold text-[#F97316] truncate">
+                                  {app.specialty}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">{app.teachingTracks}</p>
+                              </td>
+                              <td className="py-2 px-3">
+                                <div className="flex items-center gap-2 whitespace-nowrap">
+                                  <span className="font-mono text-xs font-medium text-[#1E3A8A]">
+                                    {app.phone}
+                                  </span>
+                                  <ContactActions
+                                    phone={app.phone}
+                                    contactName={app.fullName}
+                                    defaultMessage={contactMessage}
+                                    compact
+                                  />
+                                </div>
+                                {app.email && (
+                                  <p className="text-[11px] text-slate-500 truncate max-w-[190px] mt-0.5">
+                                    {app.email}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 max-w-[180px]">
+                                <p className="font-medium text-slate-800 truncate">{app.cityZone}</p>
+                                <p className="text-[11px] text-slate-500 truncate">{app.availability}</p>
+                              </td>
+                              <td className="py-2 px-3 max-w-[200px]">
+                                <p className="text-slate-700 line-clamp-2 leading-snug" title={app.experience}>
+                                  {app.experience}
+                                </p>
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusColor}`}
+                                >
+                                  {statusLabel}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  {app.status !== 'acceptee' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void adminAcceptTeacherApplication(app.id)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-2 py-1 text-xs font-semibold text-white transition-colors"
+                                    >
+                                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>Accepter</span>
+                                    </button>
+                                  )}
+                                  {app.status === 'en_attente' && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Refuser candidature de ${app.fullName}`}
+                                      onClick={() => void adminRejectTeacherApplication(app.id)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 hover:bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 transition-colors"
+                                    >
+                                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>Refuser</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    aria-label={`Modifier candidature de ${app.fullName}`}
+                                    onClick={() => setEditingTeacherApp({ ...app })}
+                                    className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Supprimer candidature de ${app.fullName}`}
+                                    onClick={() =>
+                                      setConfirmDelete({
+                                        title: 'Supprimer cette candidature ?',
+                                        description: `La candidature de "${app.fullName}" sera définitivement supprimée.`,
+                                        onConfirm: async () => {
+                                          await adminDeleteTeacherApplication(app.id);
+                                        },
+                                      })
+                                    }
+                                    className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
             </div>
           )}
-        </div>
-      )}
-
-      {/* TAB 4: COURSES CRUD (WITH CATEGORIES, FULL PRICING, OBJECTIVES, PROGRAM & IMAGES) */}
-      {tab === 'courses' && (
-        <div className="mt-2 space-y-2">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h2 className="font-display text-base font-bold text-slate-900">
-              Formations & Tarifs ({courses.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => openCourseModal()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316] hover:bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white min-h-[34px] self-start sm:self-auto"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Nouvelle formation</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {courses.map((course) => (
-              <div
-                key={course.id}
-                className="rounded-xl border border-slate-200 bg-white p-3 flex items-start justify-between gap-2.5"
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-12 h-12 rounded-lg overflow-hidden bg-slate-100 shrink-0">
-                    <SafeImage
-                      src={course.imageUrl}
-                      alt={course.title}
-                      className="w-full h-full object-cover"
-                      fallbackTitle={course.title}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-[#F97316] leading-tight">
-                      {course.category} · {course.ageRange} · {course.level} ·{' '}
-                      {course.active ? 'Visible' : 'Masquée'}
-                    </p>
-                    <h3 className="font-display text-sm font-bold text-slate-900 truncate leading-tight mt-0.5">
-                      {course.title}
-                    </h3>
-                    <p className="text-xs font-semibold text-[#1E3A8A] tabular-nums mt-0.5">
-                      {formatCurrency(course.price, settings.currency)} · {course.durationHours}h (
-                      {course.sessionsCount} séances)
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    aria-label={course.active ? `Masquer ${course.title}` : `Publier ${course.title}`}
-                    title={course.active ? 'Masquer du catalogue' : 'Rendre visible'}
-                    onClick={() => void adminSaveCourse({ ...course, active: !course.active })}
-                    className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-                  >
-                    {course.active ? (
-                      <Eye className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                    ) : (
-                      <EyeOff className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openCourseModal(course)}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Modifier
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Supprimer ${course.title}`}
-                    onClick={() =>
-                      setConfirmDelete({
-                        title: 'Supprimer cette formation ?',
-                        description: `Voulez-vous supprimer définitivement la formation "${course.title}" du catalogue ?`,
-                        onConfirm: async () => {
-                          await adminDeleteCourse(course.id);
-                        },
-                      })
-                    }
-                    className="rounded-lg border border-red-200 p-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: CATEGORIES & SCHOOL LEVELS (CLASSES) */}
-      {tab === 'taxonomy' && (
-        <div className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-          {/* Categories Section */}
-          <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-1.5">
-                <FolderTree className="w-4 h-4 text-[#F97316]" aria-hidden="true" />
-                <span>Catégories ({categories.length})</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() =>
-                  setEditingCategory({
-                    id: `cat_${Date.now()}`,
-                    name: '',
-                    description: '',
-                    active: true,
-                    createdAt: new Date().toISOString(),
-                  })
-                }
-                className="inline-flex items-center gap-1 rounded-lg bg-[#F97316] hover:bg-orange-600 px-2.5 py-1.5 text-xs font-semibold text-white min-h-[34px] shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Créer catégorie</span>
-              </button>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const name = quickCategoryName.trim();
-                if (name.length < 2) return;
-                const ok = await adminSaveCategory({
-                  id: `cat_${Date.now()}`,
-                  name,
-                  description: '',
-                  active: true,
-                  createdAt: new Date().toISOString(),
-                });
-                if (ok) setQuickCategoryName('');
-              }}
-              className="flex gap-1.5"
-            >
-              <input
-                type="text"
-                aria-label="Ajout rapide d’une catégorie"
-                placeholder="Ajout rapide (ex : Langues, Musique...)"
-                minLength={2}
-                maxLength={60}
-                value={quickCategoryName}
-                onChange={(e) => setQuickCategoryName(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm min-h-[34px]"
-              />
-              <button
-                type="submit"
-                disabled={quickCategoryName.trim().length < 2}
-                className="rounded-lg bg-[#F97316] hover:bg-orange-600 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white min-h-[34px] shrink-0"
-              >
-                Ajouter
-              </button>
-            </form>
-
-            <div className="divide-y divide-slate-100">
-              {categories.map((cat) => {
-                const count = courses.filter((c) => c.category === cat.name).length;
-                return (
-                  <div key={cat.id} className="py-1.5 flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <p className="font-semibold text-slate-900 text-xs sm:text-sm">{cat.name}</p>
-                        <span className="text-[11px] text-slate-500 tabular-nums">
-                          · {count} formation(s) · {cat.active ? 'Active' : 'Masquée'}
-                        </span>
-                      </div>
-                      {cat.description && (
-                        <p className="text-[11px] text-slate-500">{cat.description}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={`Modifier catégorie ${cat.name}`}
-                        onClick={() => setEditingCategory(cat)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50"
-                      >
-                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Supprimer catégorie ${cat.name}`}
-                        onClick={() =>
-                          setConfirmDelete({
-                            title: 'Supprimer cette catégorie ?',
-                            description: `La catégorie "${cat.name}" sera supprimée.`,
-                            onConfirm: async () => {
-                              await adminDeleteCategory(cat.id);
-                            },
-                          })
-                        }
-                        className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* School Levels / Classes Section */}
-          <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-1.5">
-                <GraduationCap className="w-4 h-4 text-[#1E3A8A]" aria-hidden="true" />
-                <span>Classes & Niveaux ({sortedLevels.length})</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() =>
-                  setEditingLevel({
-                    id: `lvl_${Date.now()}`,
-                    name: '',
-                    order: sortedLevels.length + 1,
-                    active: true,
-                    createdAt: new Date().toISOString(),
-                  })
-                }
-                className="inline-flex items-center gap-1 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-2.5 py-1.5 text-xs font-semibold text-white min-h-[34px] shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Créer classe</span>
-              </button>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const name = quickLevelName.trim();
-                if (!name) return;
-                const ok = await adminSaveSchoolLevel({
-                  id: `lvl_${Date.now()}`,
-                  name,
-                  order: Math.min(100, sortedLevels.length + 1),
-                  active: true,
-                  createdAt: new Date().toISOString(),
-                });
-                if (ok) setQuickLevelName('');
-              }}
-              className="flex gap-1.5"
-            >
-              <input
-                type="text"
-                aria-label="Ajout rapide d’une classe"
-                placeholder="Ajout rapide (ex : 4ème, 3ème, Licence...)"
-                minLength={1}
-                maxLength={60}
-                value={quickLevelName}
-                onChange={(e) => setQuickLevelName(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:text-sm min-h-[34px]"
-              />
-              <button
-                type="submit"
-                disabled={!quickLevelName.trim()}
-                className="rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white min-h-[34px] shrink-0"
-              >
-                Ajouter
-              </button>
-            </form>
-
-            <div className="divide-y divide-slate-100">
-              {sortedLevels.map((lvl) => (
-                <div key={lvl.id} className="py-1.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-                      {lvl.name}{' '}
-                      <span className="text-[11px] font-normal text-slate-500 tabular-nums">
-                        · Ordre {lvl.order} · {lvl.active ? 'Active' : 'Masquée'}
-                      </span>
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      aria-label={`Modifier classe ${lvl.name}`}
-                      onClick={() => setEditingLevel(lvl)}
-                      className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50"
-                    >
-                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Supprimer classe ${lvl.name}`}
-                      onClick={() =>
-                        setConfirmDelete({
-                          title: 'Supprimer cette classe ?',
-                          description: `La classe "${lvl.name}" sera supprimée.`,
-                          onConfirm: async () => {
-                            await adminDeleteSchoolLevel(lvl.id);
-                          },
-                        })
-                      }
-                      className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 6: TRAINERS */}
-      {tab === 'trainers' && (
-        <div className="mt-2 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-base font-bold text-slate-900">
-              Équipe de formateurs ({trainers.length})
-            </h2>
-            <button
-              type="button"
-              onClick={openNewTrainerModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white min-h-[34px]"
-            >
-              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Ajouter un formateur</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 items-stretch">
-            {trainers.map((t) => {
-              const assigned = enrollments.filter(
-                (e) => e.trainerId === t.id || e.trainerName === t.fullName
-              );
-              return (
-                <div
-                  key={t.id}
-                  className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col justify-between gap-2"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="font-display text-sm font-bold text-slate-900 leading-tight truncate">
-                          {t.fullName}
-                        </h3>
-                        <p className="text-xs text-[#F97316] font-medium truncate">{t.specialty}</p>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          aria-label={`Modifier formateur ${t.fullName}`}
-                          onClick={() => setNewTrainer({ ...t })}
-                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-                        >
-                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void adminToggleTrainerActive(t.id)}
-                          className={`rounded-lg px-2 py-0.5 text-xs font-semibold ${
-                            t.active
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          {t.active ? 'Actif' : 'Inactif'}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Supprimer formateur ${t.fullName}`}
-                          onClick={() =>
-                            setConfirmDelete({
-                              title: 'Supprimer ce formateur ?',
-                              description: `Voulez-vous supprimer définitivement le formateur "${t.fullName}" ?`,
-                              onConfirm: async () => {
-                                await adminDeleteTrainer(t.id);
-                              },
-                            })
-                          }
-                          className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="text-xs text-slate-600 space-y-1">
-                      <p className="truncate">{t.cityZone} · {t.email}</p>
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <span className="font-mono font-medium text-slate-800 truncate">
-                          {t.phone}
-                        </span>
-                        <ContactActions
-                          phone={t.phone}
-                          contactName={t.fullName}
-                          defaultMessage={`Bonjour ${t.fullName}, message de l'administration ${settings.siteName}.`}
-                          compact
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <p className="pt-2 border-t border-slate-100 text-xs font-medium text-slate-600 tabular-nums">
-                    {assigned.length} élève(s) suivi(s)
-                  </p>
-                </div>
-              );
-            })}
-          </div>
         </div>
       )}
 
@@ -2039,123 +2421,13 @@ export function AdminDashboardPage() {
         </form>
       )}
 
-      {/* TAB 8B: ADMIN ACCESS CREDENTIALS SECTION IN SETTINGS */}
-      {tab === 'settings' && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (credNewLogin && credNewLogin !== credConfirmLogin) {
-              addToast('error', 'Les deux saisies du nouveau login ne correspondent pas.');
-              return;
-            }
-            if (!credUsername.trim() && !credNewLogin.trim()) {
-              addToast('error', 'Veuillez modifier le nom d’utilisateur ou le login.');
-              return;
-            }
-            setCredSaving(true);
-            const ok = await adminUpdateCredentials({
-              newUsername: credUsername.trim(),
-              ...(credNewLogin.trim() ? { newLogin: credNewLogin.trim() } : {}),
-            });
-            setCredSaving(false);
-            if (ok) {
-              setCredNewLogin('');
-              setCredConfirmLogin('');
-            }
-          }}
-          className="mt-2.5 max-w-4xl rounded-xl border border-slate-200 bg-white p-3 sm:p-3.5 space-y-2.5"
-        >
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
-            <span className="w-8 h-8 rounded-lg bg-blue-50 text-[#1E3A8A] flex items-center justify-center shrink-0">
-              <KeyRound className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <h3 className="font-display text-sm sm:text-base font-bold text-[#1E3A8A] leading-tight">
-              4. Accès Administrateur
-            </h3>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div>
-              <label htmlFor="cred-username" className="block text-xs font-medium text-slate-600 mb-0.5">
-                Nom d’utilisateur
-              </label>
-              <input
-                id="cred-username"
-                required
-                minLength={2}
-                maxLength={60}
-                type="text"
-                value={credUsername}
-                onChange={(e) => setCredUsername(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm min-h-[36px]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="cred-login" className="block text-xs font-medium text-slate-600 mb-0.5">
-                Nouveau login (laisser vide pour conserver)
-              </label>
-              <div className="relative">
-                <input
-                  id="cred-login"
-                  type={showCredLogin ? 'text' : 'password'}
-                  minLength={4}
-                  maxLength={120}
-                  value={credNewLogin}
-                  onChange={(e) => setCredNewLogin(e.target.value)}
-                  placeholder="•••••"
-                  className="w-full rounded-lg border border-slate-200 pl-3 pr-9 py-1.5 text-sm min-h-[36px]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowCredLogin((prev) => !prev)}
-                  aria-label={showCredLogin ? 'Masquer le login' : 'Afficher le login'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600"
-                >
-                  {showCredLogin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="cred-login-confirm" className="block text-xs font-medium text-slate-600 mb-0.5">
-                Confirmer le nouveau login
-              </label>
-              <input
-                id="cred-login-confirm"
-                type={showCredLogin ? 'text' : 'password'}
-                minLength={4}
-                maxLength={120}
-                value={credConfirmLogin}
-                onChange={(e) => setCredConfirmLogin(e.target.value)}
-                placeholder="•••••"
-                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm min-h-[36px]"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={credSaving || !adminToken}
-            className="rounded-lg bg-[#F97316] hover:bg-orange-600 disabled:opacity-50 px-5 py-2 text-xs sm:text-sm font-semibold text-white min-h-[36px]"
-          >
-            {credSaving ? 'Mise à jour...' : 'Mettre à jour les identifiants'}
-          </button>
-          {!adminToken && (
-            <p className="text-xs text-amber-700">
-              Connectez-vous avec votre nom d’utilisateur et login pour modifier ces identifiants.
-            </p>
-          )}
-        </form>
-      )}
-
-      {/* TAB 8C: DATA BACKUP & EXAMPLE CLEANUP */}
+      {/* TAB 6B: DATA BACKUP & EXAMPLE CLEANUP */}
       {tab === 'settings' && (
         <div className="mt-2.5 max-w-4xl rounded-xl border border-slate-200 bg-white p-3 sm:p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
             <div>
               <h3 className="font-display text-sm sm:text-base font-bold text-[#1E3A8A] leading-tight">
-                5. Données, Sauvegarde & Lancement
+                4. Données, Sauvegarde & Lancement
               </h3>
               <p className="text-xs text-slate-600">
                 Exportez vos données à tout moment ou supprimez les données d’exemple avant le lancement.
@@ -2198,6 +2470,16 @@ export function AdminDashboardPage() {
               <span>Exporter sauvegarde (.json)</span>
             </button>
 
+            {isLiveFirebase && (courses.length === 0 || categories.length === 0 || schoolLevels.length === 0) && (
+              <button
+                type="button"
+                onClick={() => void adminSeedFirebaseCatalog()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#1E3A8A] min-h-[36px]"
+              >
+                <span>Restaurer le catalogue par défaut</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() =>
@@ -2219,8 +2501,7 @@ export function AdminDashboardPage() {
         </div>
       )}
 
-      </motion.div>
-      </AnimatePresence>
+      </div>
 
       {/* PERSON PROFILE MODAL */}
       <MotionModal
@@ -2578,14 +2859,13 @@ export function AdminDashboardPage() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!editingCourse.imageUrl) {
-                addToast('error', 'Veuillez importer une image ou choisir une illustration.');
-                return;
-              }
               const categoryName = editingCourse.category || 'Pédagogique';
               const ageLabel = editingCourse.ageRange?.trim() || '5ème - Terminale';
               const { minAge, maxAge } = inferCourseAgeBounds(categoryName, ageLabel);
-              const fullDescription = (editingCourse.description || '').trim();
+              const rawDescription = (editingCourse.description || '').trim();
+              const fullDescription =
+                rawDescription ||
+                `Formation ${editingCourse.title || ''} (${categoryName}) à domicile avec accompagnement personnalisé.`.trim();
               const shortDescription = deriveShortDescription(fullDescription, 280);
               const program = programText
                 .split('\n')
@@ -2598,6 +2878,7 @@ export function AdminDashboardPage() {
 
               const ok = await adminSaveCourse({
                 ...(editingCourse as Course),
+                imageUrl: editingCourse.imageUrl || pickPresetImageForCategory(categoryName),
                 category: categoryName,
                 minAge,
                 maxAge,
@@ -2787,15 +3068,13 @@ export function AdminDashboardPage() {
 
             <div>
               <label htmlFor="course-desc" className="block text-xs font-medium text-slate-600 mb-0.5">
-                Description de la formation
+                Description (optionnelle)
               </label>
               <textarea
                 id="course-desc"
-                required
-                minLength={12}
                 maxLength={2000}
                 rows={2}
-                placeholder="Expliquez simplement ce que l'élève ou le participant va apprendre..."
+                placeholder="Expliquez simplement ce que l'élève ou le participant va apprendre (rempli automatiquement si vide)..."
                 value={editingCourse.description || ''}
                 onChange={(e) =>
                   setEditingCourse({ ...editingCourse, description: e.target.value })
@@ -2804,33 +3083,38 @@ export function AdminDashboardPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div>
-                <label htmlFor="course-obj" className="block text-xs font-medium text-slate-600 mb-0.5">
-                  Objectifs (1 par ligne)
-                </label>
-                <textarea
-                  id="course-obj"
-                  rows={2}
-                  value={objectivesText}
-                  onChange={(e) => setObjectivesText(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                />
-              </div>
+            <details className="rounded-lg border border-slate-200 bg-slate-50/60 p-2">
+              <summary className="cursor-pointer select-none text-xs font-semibold text-slate-700">
+                Options avancées (objectifs & programme)
+              </summary>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+                <div>
+                  <label htmlFor="course-obj" className="block text-xs font-medium text-slate-600 mb-0.5">
+                    Objectifs (1 par ligne)
+                  </label>
+                  <textarea
+                    id="course-obj"
+                    rows={2}
+                    value={objectivesText}
+                    onChange={(e) => setObjectivesText(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
 
-              <div>
-                <label htmlFor="course-prog" className="block text-xs font-medium text-slate-600 mb-0.5">
-                  Programme (1 étape par ligne, optionnel)
-                </label>
-                <textarea
-                  id="course-prog"
-                  rows={2}
-                  value={programText}
-                  onChange={(e) => setProgramText(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                />
+                <div>
+                  <label htmlFor="course-prog" className="block text-xs font-medium text-slate-600 mb-0.5">
+                    Programme (1 étape par ligne)
+                  </label>
+                  <textarea
+                    id="course-prog"
+                    rows={2}
+                    value={programText}
+                    onChange={(e) => setProgramText(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
               </div>
-            </div>
+            </details>
 
             <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-700 cursor-pointer">
               <input
@@ -3057,11 +3341,9 @@ export function AdminDashboardPage() {
               className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
             />
             <input
-              required
-              minLength={3}
               maxLength={200}
               type="email"
-              placeholder="Email"
+              placeholder="Email (optionnel)"
               value={newTrainer.email || ''}
               onChange={(e) => setNewTrainer({ ...newTrainer, email: e.target.value })}
               className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
@@ -3169,8 +3451,8 @@ export function AdminDashboardPage() {
                 phone: quickEnrollDraft.phone,
                 schoolLevel: quickEnrollDraft.schoolLevel,
                 courses: targetCourses,
-                address: quickEnrollDraft.address,
-                preferredSchedule: quickEnrollDraft.preferredSchedule,
+                address: quickEnrollDraft.address.trim() || 'À préciser par téléphone',
+                preferredSchedule: quickEnrollDraft.preferredSchedule.trim() || 'À convenir',
                 contactEmail: quickEnrollDraft.contactEmail || undefined,
                 asClientLead: true,
               });
@@ -3178,6 +3460,7 @@ export function AdminDashboardPage() {
               if (created && created.length > 0) {
                 setQuickEnrollDraft(null);
                 setTab('enrollments');
+                setEnrollSubTab('dossiers');
               }
             }}
             className="space-y-2"
@@ -3335,15 +3618,13 @@ export function AdminDashboardPage() {
 
             <div>
               <label htmlFor="qe-addr" className="block text-xs font-medium text-slate-600 mb-0.5">
-                Quartier & Adresse à domicile
+                Quartier & Adresse à domicile (optionnel)
               </label>
               <input
                 id="qe-addr"
-                required
-                minLength={5}
                 maxLength={250}
                 type="text"
-                placeholder="Ex : Cocody Angré 8ème Tranche"
+                placeholder="Ex : Cocody Angré (ou laisser vide)"
                 value={quickEnrollDraft.address}
                 onChange={(e) =>
                   setQuickEnrollDraft({ ...quickEnrollDraft, address: e.target.value })
@@ -3359,8 +3640,6 @@ export function AdminDashboardPage() {
                 </label>
                 <input
                   id="qe-sched"
-                  required
-                  minLength={3}
                   maxLength={120}
                   type="text"
                   value={quickEnrollDraft.preferredSchedule}

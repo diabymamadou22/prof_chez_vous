@@ -1,7 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#1E3A8A"/>
-  <path d="M128 240L256 132L384 240V372C384 385.255 373.255 396 360 396H152C138.745 396 128 385.255 128 372V240Z" fill="#FFFDF9"/>
-  <path d="M256 178L332 216L256 254L180 216L256 178Z" fill="#F97316"/>
-  <path d="M204 244V294C204 310 227 324 256 324C285 324 308 310 308 294V244L256 270L204 244Z" fill="#1E3A8A"/>
-  <circle cx="344" cy="288" r="10" fill="#F97316"/>
+  <defs>
+    <linearGradient id="bgGrad" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F2157"/>
+    </linearGradient>
+    <linearGradient id="capGrad" x1="168" y1="92" x2="344" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App squircle badge -->
+  <rect width="512" height="512" rx="116" fill="url(#bgGrad)"/>
+  <rect x="6" y="6" width="500" height="500" rx="110" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="4"/>
+
+  <!-- Graduation cap (mortarboard + tassel) -->
+  <path d="M256 96L354 140L256 184L158 140L256 96Z" fill="url(#capGrad)"/>
+  <path d="M210 171V194C210 207 231 217 256 217C281 217 302 207 302 194V171L256 192L210 171Z" fill="#F97316"/>
+  <path d="M337 151V198" stroke="#FB923C" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="337" cy="206" r="8" fill="#FB923C"/>
+
+  <!-- Protective home roof chevrons -->
+  <path d="M110 264L256 164L402 264V292L256 192L110 292V264Z" fill="#FFFFFF"/>
+
+  <!-- Open book left & right pages -->
+  <path d="M142 294C178 272 218 278 248 302V402C216 382 178 378 142 390V294Z" fill="#FFFFFF"/>
+  <path d="M370 294C334 272 294 278 264 302V402C296 382 334 378 370 390V294Z" fill="#FFFFFF"/>
+
+  <!-- Subtle outer book cover cradle -->
+  <path d="M126 306V406C168 394 212 398 256 418C300 398 344 394 386 406V306" stroke="#DBEAFE" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
